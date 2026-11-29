@@ -6,7 +6,7 @@ import { loadDraftingGuide, registerDraftingGuide } from './guide/draftingGuide.
 import { registerAllTools } from './tools/index.js'
 
 const SERVER_NAME = 'aleph-connector'
-const SERVER_VERSION = '0.2.1'
+const SERVER_VERSION = '0.2.2'
 
 // Read once per process; createServer runs per MCP session.
 const draftingGuide = loadDraftingGuide()
