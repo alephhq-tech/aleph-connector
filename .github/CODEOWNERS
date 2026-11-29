@@ -1,0 +1,26 @@
+# GitHub CODEOWNERS
+# See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default global code owner for the Aleph Connector project
+* @louisdevzz
+
+# ==============================================================================
+# Security of Product
+# Core security boundaries, cryptographic signing, updater runtime, and CI pipelines
+# ==============================================================================
+
+# Cryptographic key management, desktop updater engine, and signing contracts
+/windows/updater/ @louisdevzz
+/windows/connector-app/src-tauri/src/updates/ @louisdevzz
+
+# Release asset signing, integrity verification, and package builders
+/windows/scripts/sign-release-assets.ps1 @louisdevzz
+/windows/scripts/verify-release-signatures.ps1 @louisdevzz
+/windows/scripts/build-github-release.ps1 @louisdevzz
+
+# CI/CD workflows and automated release gates
+/.github/workflows/ @louisdevzz
+
+# Security policies and documentation
+/SECURITY.md @louisdevzz
+/docs/security/ @louisdevzz
