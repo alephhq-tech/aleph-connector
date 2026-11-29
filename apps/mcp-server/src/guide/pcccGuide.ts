@@ -6,7 +6,8 @@ import type { McpServer } from '@modelcontextprotocol/server'
 const URI_ROOT = 'autocad://guide/pccc/'
 
 const PCCC_SKILL_NAMES = [
-  'aleph-pccc-master',
+  'pccc-design-orchestration',
+  'cad-standards',
   'pccc-fire-alarm-design',
   'pccc-sprinkler-design',
   'pccc-pipe-routing',
@@ -14,6 +15,7 @@ const PCCC_SKILL_NAMES = [
   'pccc-hydrant-cabinet',
   'pccc-emergency-exit',
   'pccc-portable-extinguishers',
+  'aleph-pccc-master',
   'pccc-bachkhoa-cad-standards'
 ] as const
 
@@ -90,11 +92,19 @@ export function loadPcccGuide(): PcccGuide {
       return [
         { slug: file.skill, file },
         { slug: short, file },
-        ...(file.skill === 'aleph-pccc-master'
+        ...(file.skill === 'pccc-design-orchestration' || file.skill === 'aleph-pccc-master'
           ? [
               { slug: 'pccc', file },
+              { slug: 'pccc-orchestration', file },
               { slug: 'aleph-pccc', file },
               { slug: 'master', file }
+            ]
+          : []),
+        ...(file.skill === 'cad-standards' || file.skill === 'pccc-bachkhoa-cad-standards'
+          ? [
+              { slug: 'standards', file },
+              { slug: 'cad-standards', file },
+              { slug: 'bach-khoa', file }
             ]
           : []),
         ...(file.skill === 'pccc-fire-alarm-design'
@@ -128,19 +138,13 @@ export function loadPcccGuide(): PcccGuide {
               { slug: 'binh-chua-chay', file }
             ]
           : []),
-        ...(file.skill === 'pccc-bachkhoa-cad-standards'
-          ? [
-              { slug: 'bach-khoa', file },
-              { slug: 'cad-standards', file }
-            ]
-          : [])
       ]
     })
 
   return {
     files,
     instructionsLine:
-      'For Vietnamese fire-protection (PCCC) design: read autocad://guide/pccc/aleph-pccc-master/SKILL.md (guide topic `pccc` / `aleph-pccc`) and call `pccc_fire_alarm_overlay` or `pccc_overlay` — strictly follow TCVN 7568-14:2025, TCVN 7336:2021, and CTY PCCC BÁCH KHOA standards with zero text collisions and professional legends.',
+      'For Vietnamese fire-protection (PCCC) design: read autocad://guide/pccc/pccc-design-orchestration/SKILL.md (guide topic `pccc` / `pccc-orchestration`) and call `pccc_fire_alarm_overlay` or `pccc_overlay` — strictly follow TCVN 7568-14:2025, TCVN 7336:2021, and cad-standards with zero text collisions and professional legends.',
     topics
   }
 }

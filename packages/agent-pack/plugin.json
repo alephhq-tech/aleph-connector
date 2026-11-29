@@ -1,18 +1,24 @@
 {
   "id": "aleph-connector",
   "name": "Aleph Connector",
-  "version": "0.1.0",
-  "description": "AutoCAD drafting + Vietnamese PCCC (fire alarm, sprinkler, hydrant, emergency exit, extinguishers, CAD standards) skills for agent clients via Aleph MCP.",
+  "version": "0.2.2",
+  "description": "AutoCAD AI Bridge and engineering skill pack for Aleph Connector. Empowers AI assistants to inspect DWG models, draft architectural floor plans, spatial layouts, enforce CAD standards, and automate MEP & Fire Protection (PCCC) workflows.",
   "skills": [
     "autocad-drafting",
-    "aleph-pccc-master",
-    "pccc-bachkhoa-cad-standards",
+    "cad-standards",
+    "architectural-space-planning",
+    "architectural-door-window-design",
+    "interior-layout-design",
+    "architectural-layout-verification",
+    "pccc-design-orchestration",
     "pccc-fire-alarm-design",
     "pccc-sprinkler-design",
     "pccc-pipe-routing",
     "pccc-hydraulic-calculation",
     "pccc-hydrant-cabinet",
     "pccc-emergency-exit",
-    "pccc-portable-extinguishers"
+    "pccc-portable-extinguishers",
+    "aleph-pccc-master",
+    "pccc-bachkhoa-cad-standards"
   ]
 }
