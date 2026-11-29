@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/banner.jpeg" alt="Aleph Connector" width="100%" />
+</p>
+
 # Aleph Connector
 
 ### The AI bridge for Autodesk AutoCAD.
