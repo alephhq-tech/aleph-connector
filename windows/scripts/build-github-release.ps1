@@ -48,6 +48,8 @@ try {
     $nsis = @(Get-ChildItem (Join-Path $tauri ("target/release/bundle/nsis/Aleph Connector_${Version}_x64-setup.exe")) -File)
     $msi = @(Get-ChildItem (Join-Path $tauri ("target/release/bundle/msi/Aleph Connector_${Version}_x64_en-US.msi")) -File)
     if ($nsis.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected exactly one NSIS EXE and one MSI; clear stale bundle outputs first.' }
+    Copy-Item -LiteralPath $nsis[0].FullName -Destination (Join-Path $output "AlephConnector-v${Version}-setup.exe")
+    Copy-Item -LiteralPath $msi[0].FullName -Destination (Join-Path $output "AlephConnector-v${Version}.msi")
     Copy-Item -LiteralPath $nsis[0].FullName -Destination (Join-Path $output 'AlephConnector-setup.exe')
     Copy-Item -LiteralPath $msi[0].FullName -Destination (Join-Path $output 'AlephConnector.msi')
     $zipPath = Join-Path $output 'connector-update.zip'

@@ -27,7 +27,7 @@ Aleph Connector is a local Model Context Protocol (MCP) server and desktop contr
 ```
 
 ### 1. Download & Install
-Download `AlephConnector-setup.exe` (NSIS) or `AlephConnector.msi` from the [Latest GitHub Releases](https://github.com/alephhq-tech/aleph-connector/releases/latest). Run the installer and launch **Aleph Connector**.
+Download `AlephConnector-v<version>-setup.exe` (NSIS) or `AlephConnector-v<version>.msi` from the [Latest GitHub Releases](https://github.com/alephhq-tech/aleph-connector/releases/latest). Run the installer and launch **Aleph Connector**.
 
 ### 2. Connect AutoCAD
 Open Autodesk AutoCAD. Aleph Connector automatically detects your installed AutoCAD version (supporting AutoCAD 2021 through 2027+) and installs the transactional plugin.
