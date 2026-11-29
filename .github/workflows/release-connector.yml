@@ -56,6 +56,10 @@ jobs:
           where.exe dotnet
           dotnet --version
 
+      - name: Set up Python for native proxy integration tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -80,6 +84,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: connector-release
@@ -92,7 +97,9 @@ jobs:
           $assets = @(Get-ChildItem -LiteralPath release -File | Sort-Object Name | ForEach-Object FullName)
           if ($assets.Count -eq 0) { throw 'No release assets found.' }
           $tag = "v$env:RELEASE_VERSION"
+          $notes = "docs/releases/$env:RELEASE_VERSION.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) { throw 'Release notes are missing.' }
           gh api -X POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot create a new immutable release tag.' }
-          gh release create $tag @assets --repo "$env:GITHUB_REPOSITORY" --title "Aleph Connector $env:RELEASE_VERSION" --verify-tag --generate-notes
+          gh release create $tag @assets --repo "$env:GITHUB_REPOSITORY" --title "Aleph Connector $env:RELEASE_VERSION" --verify-tag --notes-file "docs/releases/$env:RELEASE_VERSION.md"
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release creation failed.' }

@@ -11,7 +11,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/prepare-conn
 cd windows/connector-app; bun run tauri:build
 ```
 
-The script compiles the local runtime and stdio proxy and stages Bridge, installer scripts, agent pack, guide skills, and the `net48`, `net8.0-windows`, `net10.0-windows` AutoCAD plugin builds. Bridge includes the .NET Desktop runtime; both Tauri installers include the offline WebView2 installer. `src-tauri/target/release/bundle/` contains the NSIS EXE and MSI. These artifacts are not Authenticode-signed unless a signing certificate is separately configured; Windows may warn users. Building does not install or start the Bridge.
+The script compiles the local runtime and stdio proxy and stages Bridge, installer scripts, agent pack, guide skills, and the `net48`, `net8.0-windows`, `net10.0-windows` AutoCAD plugin builds. Bridge includes the .NET Desktop runtime. Both Tauri installers download and install the WebView2 runtime when it is missing; this requires Internet access. To install offline, provision WebView2 on the machine beforehand. `src-tauri/target/release/bundle/` contains the NSIS EXE and MSI. These artifacts are not Authenticode-signed unless a signing certificate is separately configured; Windows may warn users. Building does not install or start the Bridge.
 
 ## GitHub Releases and updates
 
@@ -19,7 +19,7 @@ The script compiles the local runtime and stdio proxy and stages Bridge, install
 
 Connector checks the latest GitHub release. After the user confirms twice, it downloads the version-specific update ZIP, checks SHA-256 and the pinned RSA-SHA256 signature, verifies the signed version is strictly newer, and only then launches the installer. The interactive NSIS installer prompts the user to close Connector before replacing the app. After installing an app update, close AutoCAD and use **Repair / reinstall** in Connector to upgrade the separately installed Bridge and plugin; this remains an explicit action to protect open drawings. The updater launches the EXE installer even when Connector was originally installed with MSI; compatibility with an existing MSI installation has not yet been verified.
 
-The Connector requests runtime startup on launch. A supervised child is restarted after unexpected exit with bounded backoff; explicit Stop or normal application exit stops supervision. Claude Desktop is configured to launch the bundled `aleph-mcp-stdio.exe` with `AUTOCAD_MCP_URL` pointing to the active local runtime URL. Signing and release download require network access; normal CAD use and installation from the built EXE/MSI do not require an Aleph account or network connection.
+The Connector requests runtime startup on launch. A supervised child is restarted after unexpected exit with bounded backoff; explicit Stop or normal application exit stops supervision. Claude Desktop is configured to launch the bundled `aleph-mcp-stdio.exe` with `AUTOCAD_MCP_URL` pointing to the active local runtime URL. Signing and release download require network access; installation additionally requires Internet if WebView2 is missing. Normal CAD use does not require an Aleph account or network connection.
 
 ## Verification limitations
 

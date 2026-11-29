@@ -84,6 +84,17 @@ jobs:
       - name: Prepare local runtime and installer resources
         run: ./scripts/prepare-connector-package.ps1
 
+      - name: Set up Python for native proxy integration tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test native stdio proxy against local runtime
+        working-directory: .
+        run: |
+          python -m unittest discover -s apps/mcp-server/stdio-native/tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Native stdio proxy tests failed.' }
+
       - name: Build local-first NSIS and MSI installers
         working-directory: windows/connector-app
         run: |

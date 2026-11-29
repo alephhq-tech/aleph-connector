@@ -38,6 +38,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Connector dependency installation failed.' }
     } finally { Pop-Location }
     & (Join-Path $PSScriptRoot 'prepare-connector-package.ps1') -RequireAllGenerations -AutoCadNetFxRefDir $env:AUTOCAD_NETFX_REF_DIR
+    & python -m unittest discover -s apps/mcp-server/stdio-native/tests -v
+    if ($LASTEXITCODE -ne 0) { throw 'Native stdio proxy tests failed.' }
     Push-Location (Join-Path $windowsRoot 'connector-app')
     try {
         & bun run tauri:build

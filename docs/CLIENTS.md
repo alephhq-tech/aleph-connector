@@ -63,7 +63,7 @@ Claude Desktop (current builds) accepts HTTP servers directly in `%APPDATA%\Clau
 }
 ```
 
-For stdio-only hosts, the Connector ships a bundled stdio bridge (`aleph-mcp-stdio.exe`, source `apps/mcp-server/src/stdio-proxy.ts`) that relays to the local runtime — no `npx`, no network:
+For stdio-only hosts, the Connector ships a bundled native stdio bridge (`aleph-mcp-stdio.exe`, source `apps/mcp-server/stdio-native`) that relays to the local runtime — no `npx` or runtime installation required:
 
 ```json
 {
@@ -74,6 +74,12 @@ For stdio-only hosts, the Connector ships a bundled stdio bridge (`aleph-mcp-std
   }
 }
 ```
+
+The bridge defaults to `http://127.0.0.1:8080/mcp`; set `AUTOCAD_MCP_URL` for a different endpoint and, if needed, `AUTOCAD_MCP_TOKEN` for a bearer token. Connector's generated Claude Desktop config sets the active local URL automatically. To build it for a Windows release, install the Rust MSVC toolchain and run `bun run build:stdio` at the repository root; Cargo dependencies are locked in `apps/mcp-server/stdio-native/Cargo.lock`. The executable has no Bun/Node or Visual C++ redistributable dependency. Its HTTP implementation uses `reqwest` with Rustls for HTTPS and `serde_json`.
+
+The bridge forwards MCP protocol-version, method, and name headers for modern requests and remembers the negotiated version for legacy sessions. It streams SSE messages as they arrive, with a 32 MiB per-event/JSON-response limit. Redirects remain on the same origin; cross-origin redirects fail rather than forwarding credentials or session IDs. The legacy TypeScript proxy does not implement these transport fixes.
+
+Cancellation is best effort, **not a rollback**: an AutoCAD operation may already have committed when it is cancelled. For legacy MCP sessions the current local server uses a separate handler instance per HTTP POST, so a cancellation notification may not reach an in-flight tool; inspect the drawing or operation status before retrying. Modern MCP cancellation closes the corresponding HTTP request, but the tool and AutoCAD must still cooperate with the abort signal. Legacy server-initiated messages delivered only on a standalone GET event stream are not supported by this bridge.
 
 ## Claude Code
 

@@ -1,6 +1,6 @@
 [package]
 name = "aleph-connector"
-version = "0.1.0"
+version = "0.2.0"
 description = "Aleph Connector — account, AutoCAD install, MCP agent setup"
 authors = ["Aleph"]
 edition = "2021"
