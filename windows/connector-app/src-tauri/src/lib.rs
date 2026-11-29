@@ -138,6 +138,14 @@ fn runtime_status() -> runtime::RuntimeStatus {
 }
 
 #[tauri::command]
+fn hide_to_tray(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn default_urls() -> String {
     std::env::var("ALEPH_MCP_URL").unwrap_or_else(|_| runtime::mcp_url(runtime::DEFAULT_PORT))
 }
@@ -156,6 +164,14 @@ pub fn run() {
                 let _ = win.show();
             }
         }));
+
+        // Intercept close button to hide to tray (background running like ChatGPT/Claude)
+        builder = builder.on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+        });
     }
 
     builder
@@ -181,6 +197,65 @@ pub fn run() {
                         let _ = win.show();
                     }
                 });
+
+                // System Tray Icon & Context Menu (like ChatGPT and Claude desktop apps)
+                let show_item = tauri::menu::MenuItem::with_id(app, "show", "Open Aleph Connector", true, None::<&str>)?;
+                let sep1 = tauri::menu::PredefinedMenuItem::separator(app)?;
+                let hide_item = tauri::menu::MenuItem::with_id(app, "hide", "Hide to Tray", true, None::<&str>)?;
+                let sep2 = tauri::menu::PredefinedMenuItem::separator(app)?;
+                let quit_item = tauri::menu::MenuItem::with_id(app, "quit", "Quit Aleph Connector", true, None::<&str>)?;
+
+                let menu = tauri::menu::Menu::with_items(app, &[&show_item, &sep1, &hide_item, &sep2, &quit_item])?;
+
+                let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("main-tray")
+                    .tooltip("Aleph Connector — AutoCAD AI Bridge")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false);
+
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
+                }
+
+                let _tray = tray_builder
+                    .on_tray_icon_event(|tray, event| {
+                        if let tauri::tray::TrayIconEvent::Click {
+                            button: tauri::tray::MouseButton::Left,
+                            button_state: tauri::tray::MouseButtonState::Up,
+                            ..
+                        } = event {
+                            let app = tray.app_handle();
+                            if let Some(win) = app.get_webview_window("main") {
+                                if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.show();
+                                    let _ = win.unminimize();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        }
+                    })
+                    .on_menu_event(|app, event| {
+                        match event.id.as_ref() {
+                            "show" => {
+                                if let Some(win) = app.get_webview_window("main") {
+                                    let _ = win.show();
+                                    let _ = win.unminimize();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                            "hide" => {
+                                if let Some(win) = app.get_webview_window("main") {
+                                    let _ = win.hide();
+                                }
+                            }
+                            "quit" => {
+                                app.exit(0);
+                            }
+                            _ => {}
+                        }
+                    })
+                    .build(app)?;
             }
             Ok(())
         })
@@ -199,7 +274,8 @@ pub fn run() {
             stop_runtime,
             ensure_bridge_running,
             runtime_status,
-            default_urls
+            default_urls,
+            hide_to_tray
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aleph Connector")

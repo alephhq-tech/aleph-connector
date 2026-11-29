@@ -387,6 +387,17 @@ export default function App() {
             </button>
           ))}
         </nav>
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="tray-hint-btn"
+            title="Đóng hoặc thu nhỏ cửa sổ sẽ giữ ứng dụng chạy ngầm trong khay hệ thống"
+            onClick={() => invoke("hide_to_tray")}
+          >
+            <span className="tray-dot" />
+            <span>Thu gọn xuống khay</span>
+          </button>
+        </div>
       </aside>
       <main className="main">
         {notice ? (
