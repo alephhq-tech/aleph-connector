@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Version,
@@ -48,10 +48,10 @@ try {
     $nsis = @(Get-ChildItem (Join-Path $tauri ("target/release/bundle/nsis/Aleph Connector_${Version}_x64-setup.exe")) -File)
     $msi = @(Get-ChildItem (Join-Path $tauri ("target/release/bundle/msi/Aleph Connector_${Version}_x64_en-US.msi")) -File)
     if ($nsis.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected exactly one NSIS EXE and one MSI; clear stale bundle outputs first.' }
+    # Publish only versioned installers — unversioned aliases (AlephConnector-setup.exe /
+    # AlephConnector.msi) were byte-identical duplicates that cluttered the Releases page.
     Copy-Item -LiteralPath $nsis[0].FullName -Destination (Join-Path $output "AlephConnector-v${Version}-setup.exe")
     Copy-Item -LiteralPath $msi[0].FullName -Destination (Join-Path $output "AlephConnector-v${Version}.msi")
-    Copy-Item -LiteralPath $nsis[0].FullName -Destination (Join-Path $output 'AlephConnector-setup.exe')
-    Copy-Item -LiteralPath $msi[0].FullName -Destination (Join-Path $output 'AlephConnector.msi')
     $zipPath = Join-Path $output 'connector-update.zip'
     # PowerShell 5.1 cannot resolve ZipArchiveMode/ZipFile from an assembly loaded via
     # -AssemblyName, so load the DLLs directly from the framework.
