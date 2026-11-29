@@ -31,7 +31,7 @@ def proxy(server):
     env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
     env.pop('AUTOCAD_MCP_TOKEN', None)
     proc = subprocess.Popen([str(EXE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, env=env, text=True, bufsize=1)
+                            stderr=subprocess.PIPE, env=env, text=True, encoding='utf-8', bufsize=1)
     assert proc.stdout is not None and proc.stdin is not None and proc.stderr is not None
     lines = queue.Queue()
     def collect():

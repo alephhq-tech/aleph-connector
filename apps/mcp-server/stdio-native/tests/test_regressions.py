@@ -71,7 +71,7 @@ def run_proxy(url, messages, **extra):
     env = dict(os.environ, AUTOCAD_MCP_URL=url, **extra)
     env.pop('AUTOCAD_MCP_TOKEN', None) if 'AUTOCAD_MCP_TOKEN' not in extra else None
     return subprocess.run([str(EXE)], input=''.join(json.dumps(m) + '\n' for m in messages),
-                          text=True, capture_output=True, env=env, timeout=15)
+                          text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
 
 
 class Regressions(unittest.TestCase):
@@ -158,7 +158,7 @@ class Regressions(unittest.TestCase):
         with serve(Handler) as server:
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             proc = subprocess.Popen([str(EXE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, env=env, text=True, bufsize=1)
+                                    stderr=subprocess.PIPE, env=env, text=True, encoding='utf-8', bufsize=1)
             try:
                 meta = {'io.modelcontextprotocol/protocolVersion': '2026-07-28'}
                 for message in [{'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {'_meta': meta}},
@@ -193,7 +193,7 @@ class Regressions(unittest.TestCase):
         with serve(Handler) as server:
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             proc = subprocess.Popen([str(EXE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, env=env, text=True)
+                                    stderr=subprocess.PIPE, env=env, text=True, encoding='utf-8')
             try:
                 stdout, stderr = proc.communicate('{"jsonrpc":"2.0","id":3,"method":"ping"}\n', timeout=2)
                 self.assertEqual(proc.returncode, 0, stderr)
@@ -373,7 +373,7 @@ class Regressions(unittest.TestCase):
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             env.pop('AUTOCAD_MCP_TOKEN', None)
             proxy = subprocess.Popen([str(EXE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, env=env, text=True, bufsize=1)
+                                     stderr=subprocess.PIPE, env=env, text=True, encoding='utf-8', bufsize=1)
             lines = queue.Queue()
             def collect():
                 for line in proxy.stdout:

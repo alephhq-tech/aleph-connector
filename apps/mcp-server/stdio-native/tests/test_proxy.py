@@ -43,7 +43,7 @@ class ProxyTests(unittest.TestCase):
         try:
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             proc = subprocess.run([str(EXE)], input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             lines = proc.stdout.splitlines()
             self.assertEqual(len(lines), 1)
@@ -77,7 +77,7 @@ class ProxyTests(unittest.TestCase):
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             messages = [{'jsonrpc': '2.0', 'id': i, 'method': 'ping'} for i in (1, 2)]
             proc = subprocess.run([str(EXE)], input=''.join(json.dumps(m) + '\n' for m in messages),
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             replies = [json.loads(line) for line in proc.stdout.splitlines()]
             self.assertEqual(len(replies), 1)
@@ -113,7 +113,7 @@ class ProxyTests(unittest.TestCase):
         try:
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             proc = subprocess.run([str(EXE)], input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             messages = [json.loads(line) for line in proc.stdout.splitlines()]
             self.assertEqual(messages[0]['method'], 'notifications/progress')
@@ -153,7 +153,7 @@ class ProxyTests(unittest.TestCase):
                 env['AUTOCAD_MCP_URL'] = f'http://127.0.0.1:{port}/mcp'
                 env.pop('AUTOCAD_MCP_TOKEN', None)
                 proxy = subprocess.Popen([str(EXE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, env=env, text=True, bufsize=1)
+                                         stderr=subprocess.PIPE, env=env, text=True, encoding='utf-8', bufsize=1)
                 lines = queue.Queue()
                 def read_responses():
                     for line in proxy.stdout:
@@ -201,7 +201,7 @@ class ProxyTests(unittest.TestCase):
     def test_malformed_token_header_reports_error_without_crashing(self):
         env = dict(os.environ, AUTOCAD_MCP_URL='http://127.0.0.1:1/mcp', AUTOCAD_MCP_TOKEN='SECRETxyz\nheader')
         request = json.dumps({'jsonrpc': '2.0', 'id': 9, 'method': 'ping'}) + '\n'
-        proc = subprocess.run([str(EXE)], input=request, text=True, capture_output=True, env=env, timeout=15)
+        proc = subprocess.run([str(EXE)], input=request, text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         reply = json.loads(proc.stdout)
         self.assertEqual(reply['id'], 9)
@@ -218,7 +218,7 @@ class ProxyTests(unittest.TestCase):
         env.pop('AUTOCAD_MCP_TOKEN', None)
         messages = ['not json', '  ', json.dumps({'jsonrpc': '2.0', 'method': 'notify'}),
                     json.dumps({'jsonrpc': '2.0', 'id': 'abc', 'method': 'ping'})]
-        proc = subprocess.run([str(EXE)], input='\n'.join(messages) + '\n', text=True,
+        proc = subprocess.run([str(EXE)], input='\n'.join(messages) + '\n', text=True, encoding='utf-8',
                               capture_output=True, env=env, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         replies = [json.loads(line) for line in proc.stdout.splitlines()]
@@ -257,7 +257,7 @@ class ProxyTests(unittest.TestCase):
             messages = [{'jsonrpc': '2.0', 'method': 'notifications/initialized'},
                         {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}]
             proc = subprocess.run([str(EXE)], input=''.join(json.dumps(m) + '\n' for m in messages),
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertTrue(json.loads(proc.stdout)['result'])
         finally:
@@ -300,7 +300,7 @@ class ProxyTests(unittest.TestCase):
                         {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
                         {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}]
             proc = subprocess.run([str(EXE)], input=''.join(json.dumps(m) + '\n' for m in messages),
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             replies = {v['id']: v for v in map(json.loads, proc.stdout.splitlines())}
             self.assertEqual(set(replies), {1, 2})
@@ -342,7 +342,7 @@ class ProxyTests(unittest.TestCase):
             messages = [{'jsonrpc': '2.0', 'id': 1, 'method': 'slow'},
                         {'jsonrpc': '2.0', 'id': 2, 'method': 'fast'}]
             proc = subprocess.run([str(EXE)], input=''.join(json.dumps(m) + '\n' for m in messages),
-                                  text=True, capture_output=True, env=env, timeout=15)
+                                  text=True, encoding='utf-8', capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             replies = {v['id']: v['result'] for v in map(json.loads, proc.stdout.splitlines())}
             self.assertEqual(replies, {1: True, 2: True})
@@ -376,7 +376,7 @@ class ProxyTests(unittest.TestCase):
             env = dict(os.environ, AUTOCAD_MCP_URL=f'http://127.0.0.1:{server.server_port}/mcp')
             env.pop('AUTOCAD_MCP_TOKEN', None)
             request = {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}
-            proc = subprocess.run([str(EXE)], input=json.dumps(request) + '\n', text=True,
+            proc = subprocess.run([str(EXE)], input=json.dumps(request) + '\n', text=True, encoding='utf-8',
                                   capture_output=True, env=env, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(json.loads(proc.stdout), {'jsonrpc': '2.0', 'id': 1, 'result': {'ok': True}})
