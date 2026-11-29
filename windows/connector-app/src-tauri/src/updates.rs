@@ -375,6 +375,21 @@ pub fn uninstall_autocad() -> Result<(bool, String), String> {
             ),
         ));
     }
+    // Plugin DLLs stay locked while AutoCAD is open — refuse rather than partial uninstall.
+    let preflight = crate::bridge::install_preflight();
+    if !preflight.can_proceed {
+        return Ok((
+            false,
+            format!(
+                "Đóng mọi cửa sổ AutoCAD trước khi gỡ Bridge và plugin. {}",
+                preflight.message
+            ),
+        ));
+    }
+    let stop = crate::bridge::stop_bridge_for_update();
+    if stop.status == "failed" {
+        return Ok((false, stop.detail));
+    }
     let mut cmd = Command::new("powershell.exe");
     cmd.args([
         "-NoProfile",

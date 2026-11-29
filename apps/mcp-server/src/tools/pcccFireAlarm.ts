@@ -10,14 +10,23 @@ import {
   DEFAULT_PCCC_SYMBOL_GEOMETRY,
   DEFAULT_PCCC_BLOCK_NAMES,
   outOfScopeViolation,
+  verifyEngineeringDesign,
+  inferRoomUsage,
+  reconcileRoomUsage,
+  censusBlockAttributes,
+  attributesByBlockFromCensus,
+  layerByBlockFromCensus,
   type CadOperation,
   type FireAlarmDeviceType,
   type Point2D,
   type FireAlarmRoomInput,
   type FireAlarmFullPlanResult,
   type PcccBlockAssignment,
-  type PlanReadbackReport
+  type PlanReadbackReport,
+  type ReferenceDesignProfile,
+  type AttributeCensusInstance
 } from '@aleph-connector/engineering'
+import { getReferenceProfile } from './referenceProfileStore.js'
 // The fire-alarm planner is not part of the public engineering API (approach 1: the overlay tool
 // is the only entry point). Reach it by deep import so no client can call the planner directly and
 // bypass the CAD-geometry gates.
@@ -178,6 +187,17 @@ const roomSchema = z
         'Rings inside this room to skip coverage. Requires acceptCallerGeometry:true, and only for a '
           + 'space the inspect could not bind to a label, taken from entity.traceBoundary — never typed '
           + 'from a brief. Prefer excludedRefs.'
+      ),
+    /**
+     * Extra CAD labels near this room (from drawing.summary texts / inspect) used to corroborate
+     * or override `usage` when the name alone is ambiguous.
+     */
+    labels: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Optional CAD text labels for occupancy evidence. The tool reconciles declared usage against ' +
+          'name + labels; strong CAD evidence (e.g. "Cầu thang") overrides a wrong caller usage.'
       )
   })
   .refine(
@@ -256,7 +276,13 @@ const previewInput = z.object({
     .array(
       z.object({
         doorPoint: point2d,
-        stairName: z.string().optional()
+        stairName: z.string().optional(),
+        alongWall: point2d
+          .optional()
+          .describe(
+            'Wall tangent [dx, dy] for MCP → combination offset. When omitted, inferred from ' +
+              'nearest room/wall edge; last resort is world +X with WALL_MOUNT_ASSUMED_AXIS.'
+          )
       })
     )
     .optional()
@@ -288,6 +314,57 @@ const previewInput = z.object({
         'default PCCC symbol geometry / workspace catalog entries — do NOT invent a Windows path. ' +
         'Pass a real path only to override with company blocks; preview opens it read-only.'
     ),
+  referenceProfileId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'profileId from cad_intelligence → analyze_reference. When set, symbol mappings and ' +
+        'annotation offsets from that Reference Design Profile take priority over keyword matches ' +
+        'already present in the target drawing. The reference DWG itself is never modified.'
+    ),
+  zoning: z
+    .object({
+      mode: z.enum(['by_sensor_class', 'explicit']).optional(),
+      zones: z
+        .array(
+          z.object({
+            zoneId: z.string().min(1),
+            name: z.string().min(1),
+            roomIds: z.array(z.string()).optional(),
+            usages: z
+              .array(
+                z.enum([
+                  'garage',
+                  'parking',
+                  'kitchen',
+                  'generator',
+                  'electrical',
+                  'pump_room',
+                  'office',
+                  'corridor',
+                  'stairwell',
+                  'elevator',
+                  'storage',
+                  'general'
+                ])
+              )
+              .optional()
+          })
+        )
+        .optional()
+    })
+    .optional()
+    .describe(
+      'Fire detection zone plan from the project design basis. Default by_sensor_class groups ' +
+        'heat vs smoke rooms (not a hardcoded basement garage split). Pass mode explicit + zones ' +
+        'when the design basis names zones by room id or usage.'
+    ),
+  /**
+   * When true (default), scan block references for ATTRIB/text and feed them into symbol
+   * resolution — rescues non-standard block names (e.g. B01) that legend/attributes identify.
+   */
+  attributeCensus: z.boolean().optional(),
   layerDevices: z.string().min(1).default('FA-DEVICES'),
   layerWiring: z.string().min(1).default('FA-WIRING'),
   layerText: z.string().min(1).default('FA-TEXT'),
@@ -393,6 +470,50 @@ async function resolveDocument(
 async function listBlockNames(bridge: BridgeClient, doc: string | undefined): Promise<string[]> {
   const result = await bridge.request(RpcMethod.BlockList, { documentName: doc })
   return result.blocks.map((b) => b.name)
+}
+
+const ATTR_SCAN_PAGE = 200
+const ATTR_SCAN_MAX_PAGES = 6
+
+/**
+ * Bounded cad.scan of block references for ATTRIB/text — feeds `censusBlockAttributes` without a
+ * new plugin RPC. Best-effort: empty on scan failure.
+ */
+async function scanBlockAttributeInstances(
+  bridge: BridgeClient,
+  doc: string | undefined
+): Promise<AttributeCensusInstance[]> {
+  const instances: AttributeCensusInstance[] = []
+  let offset = 0
+  for (let page = 0; page < ATTR_SCAN_MAX_PAGES; page++) {
+    const res = await bridge.request(RpcMethod.CadScan, {
+      documentName: doc,
+      offset,
+      limit: ATTR_SCAN_PAGE,
+      detail: 'full',
+      kind: 'blockReference'
+    })
+    for (const row of res.entities) {
+      const blockName = row.blockName ?? (row.geometry?.name as string | undefined) ?? 'unknown'
+      const attrs = (row.geometry?.attributes ?? row.geometry?.attribs) as
+        | Record<string, string>
+        | Array<{ tag: string; value: string }>
+        | undefined
+      const text = row.text
+      const pos = row.geometry?.position as { x: number; y: number } | undefined
+      instances.push({
+        handle: row.handle,
+        blockName,
+        layer: row.layer,
+        ...(pos && { position: [pos.x, pos.y] as [number, number] }),
+        ...(attrs && { attributes: attrs }),
+        ...(text && { text })
+      })
+    }
+    if (!res.hasMore || res.entities.length === 0) break
+    offset += res.entities.length
+  }
+  return instances
 }
 
 /**
@@ -673,7 +794,12 @@ export function registerPcccFireAlarmTools(
         `symbolLibraryPath only to override with a specific library DWG (e.g. "ki hieu.dwg", a path on the machine ` +
         `running AutoCAD) instead of the default — preview proves it holds the matching definitions and apply ` +
         `clones them in; a device type missing from THAT library blocks the plan with MISSING_SYMBOL:<type> rather ` +
-        `than drawing a stand-in. ` +
+        `than drawing a stand-in. Pass referenceProfileId from cad_intelligence → analyze_reference so symbol ` +
+        `mappings and annotation offsets follow the reference technical drawing (profile wins over stale target ` +
+        `keyword matches). Default attributeCensus scans ATTRIB/text so non-standard block names can resolve. ` +
+        `Pass zoning from the design basis (default by_sensor_class: heat vs smoke — not a hardcoded basement). ` +
+        `Room usage is reconciled against CAD labels; stairDoors.alongWall aligns MCP/horn to the wall. ` +
+        `Preview also runs engineering verification — FAIL findings block apply, not only CAD execution read-back. ` +
         `operation: ${literalValues(inputSchema.options, 'operation').join(' | ')}. ` +
         `preview: requires floorplanName (the plan title as the sheet writes it). Address each room by the ` +
         `ref that drawing.inspect_floorplan published, plus its usage — the tool then takes the room's closed ` +
@@ -930,6 +1056,7 @@ export function registerPcccFireAlarmTools(
           { candidateIndex: input.candidateIndex }
         )
         const regionProblems: string[] = []
+        const usageNotes: string[] = []
         // Rooms the planner may use, each with a boundary that is either the caller's polygon or the
         // drawing's own outline. Nothing downstream sees a room without a real closed ring.
         const plannedRooms: FireAlarmRoomInput[] = []
@@ -945,6 +1072,9 @@ export function registerPcccFireAlarmTools(
           ref?: string
           boundarySource: 'cad' | 'caller'
           areaM2?: number
+          usage?: string
+          usageDeclared?: string
+          usageConfidence?: string
         }> = []
 
         const callerRooms = (input.rooms ?? []).some(
@@ -1035,11 +1165,25 @@ export function registerPcccFireAlarmTools(
               boundary
             )
             regionProblems.push(...excluded.problems)
+            // Occupancy: reconcile Agent-declared usage against CAD room name + optional labels.
+            const inferred = inferRoomUsage({
+              name,
+              labels: room.labels
+            })
+            const reconciled = reconcileRoomUsage(room.usage, inferred, room.id)
+            // Usage notes are advisory (evidence quality) — they must not block a geometrically
+            // valid plan the way ROOM_OUTSIDE_FLOORPLAN does.
+            usageNotes.push(...reconciled.warnings)
             plannedRooms.push({
               id: room.id,
               name,
-              usage: room.usage,
+              usage: reconciled.usage,
               boundary,
+              usageSource: reconciled.conflict
+                ? 'cad_evidence'
+                : reconciled.inferred.score >= 0.5
+                  ? 'reconciled'
+                  : 'caller',
               ...(room.heightMm !== undefined && { heightMm: room.heightMm }),
               ...(excluded.rings.length > 0 && { excludedBoundaries: excluded.rings })
             })
@@ -1050,6 +1194,9 @@ export function registerPcccFireAlarmTools(
               // the request, which was still checked against the plan region. Area is only reported for
               // a CAD-derived ring — the assembler measured it in the drawing's own units.
               boundarySource: fromDrawing ? 'cad' : 'caller',
+              usage: reconciled.usage,
+              usageDeclared: room.usage,
+              usageConfidence: reconciled.inferred.confidence,
               ...(located?.ref && { ref: located.ref }),
               ...(fromDrawing && located?.areaM2 !== undefined && { areaM2: located.areaM2 })
             })
@@ -1088,70 +1235,153 @@ export function registerPcccFireAlarmTools(
         }> | null = null
 
         const targetNames = await listBlockNames(bridge, doc)
-        const fromTarget = resolvePcccBlocks(targetNames)
-        // The plan's block map starts as the drawing's own definitions; the library only fills the
-        // device types the drawing lacks, and those are exactly what the draw step will clone.
-        const blockMap: PcccBlockAssignment = { ...fromTarget.blocks }
+        const targetNameSet = new Set(targetNames)
 
-        if (fromTarget.missing.length > 0) {
-          if (!input.symbolLibraryPath) {
-            // No library DWG named: resolve every missing type through the workspace's approved
-            // cad_symbol_catalog entry (geometryJson-sourced) or Aleph's own built-in default
-            // geometry (Slice 06 of pccc-cad-drawing-truth) — this never fails the way the
-            // library-DWG path can, so a workspace with no symbol library file still gets a plan.
+        // Optional Reference Design Profile (from cad_intelligence.analyze_reference). When present,
+        // its symbol mappings WIN over keyword matches already in the target — that is the difference
+        // between "copy a random ALARM block from SUNLAND" and "use the Bách Khoa symbol the legend named".
+        let referenceProfile: ReferenceDesignProfile | null = null
+        if (input.referenceProfileId) {
+          referenceProfile = getReferenceProfile(input.referenceProfileId)
+          if (!referenceProfile) {
+            symbolProblem =
+              `REFERENCE_PROFILE_NOT_FOUND: "${input.referenceProfileId}" is not in the local profile ` +
+              `cache — call cad_intelligence with operation analyze_reference first (profile TTL 1h).`
+          }
+        }
+
+        const legendHints = (referenceProfile?.legend ?? []).map((row) => ({
+          foldedLabel: row.label
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\u0111/g, 'd')
+            .replace(/\u0110/g, 'D')
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, ''),
+          rawLabel: row.label,
+          ...(row.blockName && { blockName: row.blockName })
+        }))
+
+        // Attribute census on the target: rescues non-standard block names via ATTRIB/text.
+        let attributesByBlock: Record<string, Array<{ tag: string; value: string }>> | undefined
+        let layerByBlock: Record<string, string> | undefined
+        let attributeRescue: string[] = []
+        if (input.attributeCensus !== false) {
+          try {
+            const censusInstances = await scanBlockAttributeInstances(bridge, doc)
+            const census = censusBlockAttributes(censusInstances)
+            attributesByBlock = attributesByBlockFromCensus(census)
+            layerByBlock = layerByBlockFromCensus(census)
+            attributeRescue = census.rescuedByAttributes
+          } catch {
+            // Census is best-effort; keyword/legend resolution still runs.
+          }
+        }
+
+        const fromTarget = resolvePcccBlocks(targetNames, {
+          ...(legendHints.length > 0 && { legendHints }),
+          ...(attributesByBlock && { attributesByBlock }),
+          ...(layerByBlock && { layerByBlock })
+        })
+        // Start from target definitions; a reference profile then overrides per device type.
+        const blockMap: PcccBlockAssignment = { ...fromTarget.blocks }
+        const profileImportNames: string[] = []
+
+        if (referenceProfile) {
+          for (const mapping of referenceProfile.symbolMappings) {
+            const type = mapping.deviceType as FireAlarmDeviceType
+            blockMap[type] = mapping.blockName
+            if (!targetNameSet.has(mapping.blockName)) {
+              profileImportNames.push(mapping.blockName)
+            }
+          }
+        }
+
+        // Types still missing after target + profile overrides.
+        const stillNeeded = (
+          [
+            'SMOKE_DETECTOR',
+            'HEAT_DETECTOR',
+            'MANUAL_CALL_POINT',
+            'COMBINATION_ALARM',
+            'JUNCTION_BOX',
+            'END_OF_LINE_RESISTOR'
+          ] as FireAlarmDeviceType[]
+        ).filter((t) => !blockMap[t])
+
+        const libraryPathForImport =
+          input.symbolLibraryPath ??
+          (profileImportNames.length > 0 ? referenceProfile?.sourcePath : undefined)
+
+        if (stillNeeded.length > 0 || profileImportNames.length > 0) {
+          if (!libraryPathForImport && stillNeeded.length > 0) {
             const workspaceId = callerWorkspaceId(ctx)
-            const resolved = await resolveDefaultSymbols(workspaceId, fromTarget.missing)
+            const resolved = await resolveDefaultSymbols(workspaceId, stillNeeded)
             for (const [type, blockName] of Object.entries(resolved.blockMap)) {
               blockMap[type as FireAlarmDeviceType] = blockName
             }
             pendingDefinitions = resolved.pendingDefinitions
-          } else {
+          } else if (libraryPathForImport) {
             try {
               const library = await bridge.request(
                 RpcMethod.DrawingOpen,
-                { path: input.symbolLibraryPath, readOnly: true },
+                { path: libraryPathForImport, readOnly: true },
                 { timeoutMs: DRAWING_OPEN_TIMEOUT_MS }
               )
               try {
                 const libraryNames = await listBlockNames(bridge, library.name)
-                const fromLibrary = resolvePcccBlocks(libraryNames)
-                const importFor = fromTarget.missing.filter((type) => fromLibrary.blocks[type])
-                const stillMissing = fromTarget.missing.filter((type) => !fromLibrary.blocks[type])
-                if (stillMissing.length > 0) {
-                  // Naming the library's definitions is what lets the caller see whether the symbol
-                  // exists under another spelling. Truncating silently is actively harmful: it reads as
-                  // "this is the whole library", so a caller can conclude a symbol is absent when it is
-                  // simply past the cut. Report the real total and say the list is partial.
+                const librarySet = new Set(libraryNames)
+                const fromLibrary = resolvePcccBlocks(libraryNames, {
+                  ...(legendHints.length > 0 && { legendHints })
+                })
+                const importFor = stillNeeded.filter((type) => fromLibrary.blocks[type])
+                const unresolvedTypes = stillNeeded.filter((type) => !fromLibrary.blocks[type])
+                // Profile-named blocks not in the target must exist in the library/reference DWG.
+                const missingProfileBlocks = profileImportNames.filter((n) => !librarySet.has(n))
+                if (unresolvedTypes.length > 0) {
                   const shown = libraryNames.slice(0, 40)
                   symbolProblem =
-                    `"${input.symbolLibraryPath}" has no block definition matching: ` +
-                    `${stillMissing.join(', ')} — the library defines ${libraryNames.length} block(s)` +
+                    `"${libraryPathForImport}" has no block definition matching: ` +
+                    `${unresolvedTypes.join(', ')} — the library defines ${libraryNames.length} block(s)` +
                     `${libraryNames.length > shown.length ? `, showing ${shown.length}:` : ':'} ` +
                     `${shown.join(', ') || '(none)'}. Do not retry this call with different wording: ` +
                     `the same definitions are on disk. Either add the missing symbol to the library ` +
                     `drawing, or drop the device type from the plan.`
+                } else if (missingProfileBlocks.length > 0) {
+                  symbolProblem =
+                    `REFERENCE_SYMBOL_MISSING: profile "${referenceProfile?.id}" names block(s) ` +
+                    `${missingProfileBlocks.join(', ')} that are not in "${libraryPathForImport}".`
                 } else {
                   for (const type of importFor) blockMap[type] = fromLibrary.blocks[type]!
-                  pendingImport = {
-                    libraryPath: input.symbolLibraryPath,
-                    blockNames: [...new Set(importFor.map((type) => fromLibrary.blocks[type]!))]
+                  const toClone = [
+                    ...new Set([
+                      ...importFor.map((type) => fromLibrary.blocks[type]!),
+                      ...profileImportNames
+                    ])
+                  ]
+                  if (toClone.length > 0) {
+                    pendingImport = {
+                      libraryPath: libraryPathForImport,
+                      blockNames: toClone
+                    }
                   }
                 }
               } finally {
-                // Never leave the library tab open in the user's AutoCAD, even if the probe failed.
                 await bridge
                   .request(RpcMethod.DrawingClose, { documentName: library.name })
                   .catch(() => undefined)
               }
             } catch (err) {
               symbolProblem =
-                `symbol library "${input.symbolLibraryPath}" could not be read: ` +
+                `symbol library "${libraryPathForImport}" could not be read: ` +
                 `${(err as Error).message}`
             }
           }
         }
 
         const resolvedBlocks: PcccBlockAssignment = blockMap
+        const labelOffsetMm = referenceProfile?.annotationStyle?.labelOffsetMm
 
         // E7 auto-derivation: if the caller left `junctionBoxLocation` empty, look for the real
         // block instance the planner would otherwise ask for by name. Exactly one real instance in
@@ -1246,6 +1476,8 @@ export function registerPcccFireAlarmTools(
           layerWiring: input.layerWiring,
           layerText: input.layerText,
           blockNames: resolvedBlocks,
+          ...(labelOffsetMm && { labelOffsetMm }),
+          ...(input.zoning && { zoning: input.zoning }),
           // E8: the drawing's real units, resolved above — never an assumed millimetre.
           ...(units && { insUnits: units.insUnits }),
           // E7: the real junction-box block name in this drawing, named in NO_PANEL_ANCHOR
@@ -1346,12 +1578,42 @@ export function registerPcccFireAlarmTools(
         if (planResult.status === 'PASS' && planResult.violations.length > 0)
           planResult.status = 'FAIL'
 
+        // Stamp resolved block names onto devices so engineering verification can compare against
+        // the reference profile's symbol map (execution read-back alone cannot catch a wrong symbol).
+        for (const device of planResult.layout.devices) {
+          const bn = resolvedBlocks[device.type]
+          if (bn) device.blockName = bn
+        }
+
+        // Clearance catches stacked inserts (~coincident), not the intentional ~300 mm MCP+horn pair.
+        const engineeringVerification = verifyEngineeringDesign({
+          targetDocument: target.name,
+          fireAlarmLayout: planResult.layout,
+          fireAlarmRoutes: planResult.routes,
+          ...(referenceProfile && { referenceProfile }),
+          labelClearance: 80 * (units?.unitsPerMm ?? 1)
+        })
+
+        // Engineering FAIL findings become plan violations — design wrongness must block apply,
+        // not only transaction/read-back fidelity. Skip CHK_FA_WALL_MOUNT when stairDoors were
+        // not supplied (semantic openings may be empty on block-merged plans).
+        for (const finding of engineeringVerification.findings) {
+          if (finding.status !== 'FAIL') continue
+          if (finding.checkId === 'CHK_FA_WALL_MOUNT' && !(input.stairDoors && input.stairDoors.length > 0)) {
+            continue
+          }
+          const msg = `ENGINEERING_${finding.checkId}: ${finding.evidence}`
+          if (!planResult.violations.includes(msg)) planResult.violations.push(msg)
+        }
+        if (planResult.status === 'PASS' && planResult.violations.length > 0) {
+          planResult.status = 'FAIL'
+        }
+
         const planId = `fa_plan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
         // Fail closed on ANY non-PASS status, not just FAIL. `INSUFFICIENT_DATA` means the planner
         // could not produce a design at all; drawing "nothing" and reporting a committed batch is the
-        // worst outcome available. `status` is a three-valued union, so `=== 'FAIL'` silently admits
-        // the third value the moment a caller can reach it.
-        const blocked = planResult.status !== 'PASS'
+        // worst outcome available.
+        const blockedAfterEng = planResult.status !== 'PASS'
         console.log(
           `\x1b[36m[PCCC-FIRE-ALARM]\x1b[0m Plan minted: ${planId} | Status: ${planResult.status} | Devices: ${planResult.totalDevices} | Wire: ${planResult.totalWireLengthM}m | Elevator Shafts: ${elevatorShafts.length}`
         )
@@ -1369,7 +1631,7 @@ export function registerPcccFireAlarmTools(
           createdAt: Date.now(),
           expiresAt: Date.now() + PLAN_TTL_MS,
           consumed: false,
-          blocked,
+          blocked: blockedAfterEng,
           blockedReasons: planResult.violations,
           deviceCount: planResult.totalDevices,
           wireLengthM: planResult.totalWireLengthM,
@@ -1391,8 +1653,14 @@ export function registerPcccFireAlarmTools(
 
         return {
           plan,
-          blocked,
+          blocked: blockedAfterEng,
           violations: planResult.violations,
+          engineeringVerification: {
+            reportId: engineeringVerification.reportId,
+            overallStatus: engineeringVerification.overallStatus,
+            summary: engineeringVerification.summary,
+            findings: engineeringVerification.findings
+          },
           summary: {
             planId,
             status: planResult.status,
@@ -1400,6 +1668,18 @@ export function registerPcccFireAlarmTools(
             deviceSummary: planResult.layout.deviceCounts,
             wireLengthM: planResult.totalWireLengthM,
             symbols: resolvedBlocks,
+            zones: planResult.layout.zones.map((z) => ({
+              zoneId: z.zoneId,
+              name: z.name,
+              areaM2: z.areaM2,
+              deviceCount: z.deviceCount
+            })),
+            ...(referenceProfile && {
+              referenceProfileId: referenceProfile.id,
+              referenceSource: referenceProfile.sourceDocument
+            }),
+            ...(attributeRescue.length > 0 && { attributeRescue }),
+            ...(usageNotes.length > 0 && { usageNotes }),
             elevatorZones: elevatorShafts.length,
             rooms: plannedGeometry,
             ...(pendingImport && {

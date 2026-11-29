@@ -4,9 +4,10 @@ import type {
   FireAlarmLayoutInput,
   FireAlarmRouteResult
 } from './fire-alarm-types'
+import type { Point2D } from '../schemas/semantic-model'
 import { generateFireAlarmLayout } from './fire-alarm-layout'
 import { routeStructuralHighway } from './structural-highway-router'
-import { unitsPerMetreFor, unitsPerMmFor } from './drawing-units'
+import { unitsPerMmFor } from './drawing-units'
 import { compilePcccDeviceCadEntities, type PcccBlockAssignment } from './block-library'
 
 export interface HighwayFireAlarmPlannerInput extends FireAlarmLayoutInput {
@@ -23,6 +24,8 @@ export interface HighwayFireAlarmPlannerInput extends FireAlarmLayoutInput {
    * the plan fails closed, instead of substituting hand-drawn shapes.
    */
   blockNames?: PcccBlockAssignment
+  /** Label offset in millimetres from a Reference Design Profile annotation style. */
+  labelOffsetMm?: { dx: number; dy: number }
 }
 
 /**
@@ -134,6 +137,9 @@ export function planHighwayFireAlarm(input: HighwayFireAlarmPlannerInput): FireA
     }
   }
 
+  // Label / EOL offsets are physical millimetres scaled to drawing units (E8).
+  const unitsPerMm = unitsPerMmFor(input.insUnits)
+
   // 2b. The end-of-line resistor is a device the schedule has to list, not decoration the symbol
   // compiler draws on the side. Making it a record keeps `deviceCounts` equal, 1:1, to the block
   // references actually sent to AutoCAD. Before this it was drawn as an extra block — or, when the
@@ -144,11 +150,13 @@ export function planHighwayFireAlarm(input: HighwayFireAlarmPlannerInput): FireA
       (d) => d.zoneId === zone.zoneId && d.isEndOfLine && d.type !== 'END_OF_LINE_RESISTOR'
     )
     if (!terminal) continue
+    // EOL offset must use unitsPerMm (same as labels). `450 * scale` alone ignored drawing units.
+    const eolScale = (unitsPerMm ?? 1) * scale
     layout.devices.push({
       id: `${zone.zoneId}_EOL`,
       type: 'END_OF_LINE_RESISTOR',
-      x: Math.round(terminal.x + 450 * scale),
-      y: Math.round(terminal.y + 200 * scale),
+      x: Math.round(terminal.x + 450 * eolScale),
+      y: Math.round(terminal.y + 200 * eolScale),
       zoneId: zone.zoneId,
       // Names the circuit it terminates. A fixed "EOL-4.7k" repeated once per zone put identical
       // text on the sheet, so nothing said which line ended where.
@@ -158,10 +166,8 @@ export function planHighwayFireAlarm(input: HighwayFireAlarmPlannerInput): FireA
   }
 
   // 3. Compile the library symbol for every device; an unresolved type fails the plan closed.
-  // Label offsets/heights are physical millimetres scaled to drawing units (E8):
   // unitsPerMm is non-null whenever devices exist — the layout already failed closed
   // on unknown units, so a missing value here means "no devices", never "assume mm".
-  const unitsPerMm = unitsPerMmFor(input.insUnits)
   const unresolvable = new Set<string>()
   if (unitsPerMm !== null) {
     for (const dev of layout.devices) {
@@ -170,7 +176,8 @@ export function planHighwayFireAlarm(input: HighwayFireAlarmPlannerInput): FireA
         layerDevices,
         layerText,
         scale,
-        unitsPerMm
+        unitsPerMm,
+        ...(input.labelOffsetMm && { labelOffsetMm: input.labelOffsetMm })
       })
       if (devOps.length === 0) unresolvable.add(dev.type)
       cadOperations.push(...devOps)

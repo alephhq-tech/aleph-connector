@@ -104,6 +104,87 @@ fn start_exe_direct(exe: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))
 }
 
+/// AutoCAD process names that lock the CadAI plugin DLL (same gate as install.ps1).
+const AUTOCAD_PROCESS_NAMES: &[&str] = &["acad", "acadcore", "accoreconsole"];
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallPreflight {
+    pub autocad_running: bool,
+    pub bridge_running: bool,
+    pub can_proceed: bool,
+    /// Vietnamese message for the UI when install/repair must wait.
+    pub message: String,
+}
+
+/// Whether any AutoCAD / core console process is running (locks plugin files).
+pub fn is_autocad_running() -> bool {
+    let names = AUTOCAD_PROCESS_NAMES
+        .iter()
+        .map(|n| format!("'{n}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    powershell(&format!(
+        "$p = @(Get-Process -Name {names} -ErrorAction SilentlyContinue); if ($p.Count -gt 0) {{ 'running' }} else {{ 'stopped' }}"
+    ))
+    .map(|s| parse_process_state(&s))
+    .unwrap_or(false)
+}
+
+/// Stop the Bridge scheduled task and process so install/uninstall can replace binaries.
+/// Does not touch AutoCAD — callers must refuse when AutoCAD is open.
+pub fn stop_bridge_for_update() -> BridgeLaunchStatus {
+    if !is_bridge_running() && !task_exists() {
+        return BridgeLaunchStatus {
+            status: "stopped".into(),
+            detail: "Bridge was not running.".into(),
+        };
+    }
+    let _ = powershell(&format!(
+        "Stop-ScheduledTask -TaskName '{TASK_NAME}' -ErrorAction SilentlyContinue; \
+         Stop-Process -Name '{PROCESS_NAME}' -Force -ErrorAction SilentlyContinue; \
+         $deadline = (Get-Date).AddSeconds(10); \
+         while ((Get-Process -Name '{PROCESS_NAME}' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{ Start-Sleep -Milliseconds 250 }}; \
+         if (Get-Process -Name '{PROCESS_NAME}' -ErrorAction SilentlyContinue) {{ 'running' }} else {{ 'stopped' }}"
+    ));
+    if is_bridge_running() {
+        return BridgeLaunchStatus {
+            status: "failed".into(),
+            detail: "Không tắt được Bridge đang chạy — đóng Bridge thủ công rồi thử lại.".into(),
+        };
+    }
+    BridgeLaunchStatus {
+        status: "stopped".into(),
+        detail: "Bridge đã được tắt để cập nhật.".into(),
+    }
+}
+
+/// Preflight for install / repair / uninstall: AutoCAD must be closed; Bridge will be stopped by the caller.
+pub fn install_preflight() -> InstallPreflight {
+    let autocad_running = is_autocad_running();
+    let bridge_running = is_bridge_running();
+    if autocad_running {
+        return InstallPreflight {
+            autocad_running: true,
+            bridge_running,
+            can_proceed: false,
+            message: "Đóng mọi cửa sổ AutoCAD trước khi cài / sửa chữa Bridge và plugin CadAI. \
+Không file nào bị thay đổi khi AutoCAD còn đang mở (plugin đang bị khóa)."
+                .into(),
+        };
+    }
+    InstallPreflight {
+        autocad_running: false,
+        bridge_running,
+        can_proceed: true,
+        message: if bridge_running {
+            "Sẽ tắt Bridge trước khi ghi đè bản mới, rồi khởi động lại sau khi cài xong.".into()
+        } else {
+            "Sẵn sàng cài Bridge và plugin.".into()
+        },
+    }
+}
+
 /// Ensure the installed Bridge is running.
 ///
 /// Returns a status describing what happened. Never fails hard: the caller shows the
@@ -175,5 +256,19 @@ mod tests {
         assert!(!parse_task_state("missing"));
         assert!(!parse_task_state(""));
         assert!(!parse_task_state("   "));
+    }
+
+    #[test]
+    fn install_preflight_struct_serializes_camel_case_keys() {
+        let p = InstallPreflight {
+            autocad_running: true,
+            bridge_running: false,
+            can_proceed: false,
+            message: "test".into(),
+        };
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains("autocadRunning"));
+        assert!(json.contains("canProceed"));
+        assert!(!json.contains("autocad_running"));
     }
 }

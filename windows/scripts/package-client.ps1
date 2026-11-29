@@ -299,7 +299,7 @@ if ([string]::IsNullOrEmpty($pkgDir)) { throw "Không xác định được thư
 # same fail-closed safety gate. acadcore is also used by headless AutoCAD sessions.
 $activeCad = @(Get-Process -Name 'acad', 'acadcore', 'accoreconsole' -ErrorAction SilentlyContinue)
 if ($activeCad.Count -gt 0) {
-    throw 'Close every AutoCAD instance before updating CadAI Bridge and Plugin. No files were changed.'
+    throw 'Dong moi cua so AutoCAD truoc khi cap nhat CadAI Bridge va plugin. Khong file nao bi thay doi. / Close every AutoCAD instance before updating CadAI Bridge and Plugin. No files were changed.'
 }
 $adminBundle = Join-Path $env:ProgramFiles 'Autodesk\ApplicationPlugins\CadAI.bundle'
 if (Test-Path (Join-Path $adminBundle 'PackageContents.xml')) {
@@ -431,7 +431,7 @@ try {
     # Second preflight closes the race between initial checks and staging. Never force-terminate
     # an agent's drawing session to satisfy a software update.
     if (@(Get-Process -Name 'acad', 'acadcore', 'accoreconsole' -ErrorAction SilentlyContinue).Count -gt 0) {
-        throw 'AutoCAD opened while staging the update; installed files were left untouched.'
+        throw 'AutoCAD mo trong luc staging; khong thay doi file dang cai. / AutoCAD opened while staging the update; installed files were left untouched.'
     }
     $previousTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($null -ne $previousTask) { $oldTaskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop }
@@ -448,7 +448,7 @@ try {
         throw 'The running Bridge could not be stopped; no installed folders were replaced.'
     }
     if (@(Get-Process -Name 'acad', 'acadcore', 'accoreconsole' -ErrorAction SilentlyContinue).Count -gt 0) {
-        throw 'AutoCAD started before activation; leaving the installed bundle unchanged.'
+        throw 'AutoCAD mo truoc khi kich hoat; giu nguyen bundle cu. / AutoCAD started before activation; leaving the installed bundle unchanged.'
     }
 
     # Apply credential and gateway configuration inside the active update lock after
@@ -691,12 +691,19 @@ $clientUninstallScript = @'
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 Write-Host "Uninstalling CadAI Client Integration..."
-$acad = Get-Process -Name "acad" -ErrorAction SilentlyContinue
-if ($acad) {
-    Write-Warning "AutoCAD is running - please close AutoCAD to allow deleting plugin DLLs."
+$acad = @(Get-Process -Name 'acad', 'acadcore', 'accoreconsole' -ErrorAction SilentlyContinue)
+if ($acad.Count -gt 0) {
+    throw 'Dong moi cua so AutoCAD truoc khi go Bridge/plugin. / Close every AutoCAD instance before uninstalling CadAI Bridge and Plugin.'
 }
 Unregister-ScheduledTask -TaskName "CadAI Bridge" -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
 Stop-Process -Name "CadAI.Bridge" -Force -ErrorAction SilentlyContinue
+$deadline = (Get-Date).AddSeconds(10)
+while ($null -ne (Get-Process -Name 'CadAI.Bridge' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 250
+}
+if ($null -ne (Get-Process -Name 'CadAI.Bridge' -ErrorAction SilentlyContinue)) {
+    throw 'Khong tat duoc Bridge dang chay. / The running Bridge could not be stopped.'
+}
 Remove-Item -Path (Join-Path $env:ProgramData 'CadAI\Bridge') -Recurse -Force -ErrorAction SilentlyContinue
 # The Bridge credential lives in the user's LOCALAPPDATA, so removing only ProgramData would leave
 # a live 14-day token (and the gateway URL) behind after an uninstall.

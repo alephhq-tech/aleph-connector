@@ -57,11 +57,31 @@ export type Corridor = z.infer<typeof CorridorSchema>
 
 export const EquipmentSymbolSchema = z.object({
   handle: z.string(),
-  type: z.string(), // e.g. "sprinkler_head", "smoke_detector", "fire_hydrant"
+  /** Canonical or block-derived type string (e.g. "SMOKE_DETECTOR", "SPRINKLER_PENDENT"). */
+  type: z.string(),
   position: Point2DSchema,
   layer: z.string(),
   rotationDeg: z.number().default(0),
-  properties: z.record(z.string(), z.unknown()).optional()
+  properties: z.record(z.string(), z.unknown()).optional(),
+  /** Exact block definition name when known. */
+  blockName: z.string().optional(),
+  category: z
+    .enum(['fire_alarm', 'sprinkler', 'hydrant', 'valve', 'other', 'unknown'])
+    .default('unknown'),
+  mountingType: z.enum(['ceiling', 'wall', 'floor', 'unknown']).default('unknown'),
+  /** Containing space id when spatial pass linked this symbol to a room. */
+  spaceId: z.string().optional(),
+  nearbyOpening: z.string().optional(),
+  confidence: z.enum(['high', 'medium', 'low', 'unknown']).default('unknown'),
+  evidence: z
+    .array(
+      z.object({
+        kind: z.string(),
+        detail: z.string(),
+        weight: z.number().min(0).max(1).optional()
+      })
+    )
+    .default([])
 })
 export type EquipmentSymbol = z.infer<typeof EquipmentSymbolSchema>
 

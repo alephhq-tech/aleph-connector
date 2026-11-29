@@ -11,6 +11,7 @@ import {
 } from '../schemas/semantic-model'
 import { SpatialIndex2D, type Box2D } from './spatial-index'
 import { bulgeToArcPoints } from '../spatial/geometry'
+import { identifyEquipment } from '../pccc/equipment-identity'
 
 export interface RawCadEntity {
   handle: string
@@ -134,7 +135,9 @@ export function extractSemanticModel(
         const midY = (cand.bounds.min.y + cand.bounds.max.y) / 2
         if (pointInPolygon([midX, midY], rm.boundary)) {
           // Room contains equipment or text
-          if (equipment.some((e) => e.handle === cand.handle)) {
+          const eq = equipment.find((e) => e.handle === cand.handle)
+          if (eq) {
+            eq.spaceId = rm.id
             relationships.push({
               sourceId: rm.id,
               targetId: cand.handle,
@@ -170,6 +173,17 @@ export function extractSemanticModel(
       })
       op.connectsRooms = [connected[0]!.id, connected[1]!.id]
     }
+  }
+
+  // Link wall-mounted equipment to the nearest opening when within 2.5 m (drawing mm assumed).
+  for (const eq of equipment) {
+    if (eq.mountingType !== 'wall' && eq.mountingType !== 'unknown') continue
+    let best: { handle: string; d: number } | null = null
+    for (const op of openings) {
+      const d = Math.hypot(eq.position[0] - op.location[0], eq.position[1] - op.location[1])
+      if (d <= 2500 && (!best || d < best.d)) best = { handle: op.handle, d }
+    }
+    if (best) eq.nearbyOpening = best.handle
   }
 
   return SemanticModelSchema.parse({
@@ -273,28 +287,80 @@ function isEquipmentEntity(ent: RawCadEntity, layerUpper: string): boolean {
     layerUpper.includes('HEAD') ||
     layerUpper.includes('DETECTOR') ||
     layerUpper.includes('VALVE') ||
-    layerUpper.includes('HYDRANT')
+    layerUpper.includes('HYDRANT') ||
+    layerUpper.includes('FA-') ||
+    layerUpper.includes('BAO_CHAY') ||
+    layerUpper.includes('BAOCHAY')
   ) {
     return ent.kind === 'blockReference' || ent.kind === 'circle'
   }
   const blockName = (ent.geometry?.name as string | undefined)?.toUpperCase() ?? ''
-  if (blockName.includes('SPRINKLER') || blockName.includes('HEAD') || blockName.includes('DETECTOR')) {
+  if (
+    blockName.includes('SPRINKLER') ||
+    blockName.includes('HEAD') ||
+    blockName.includes('DETECTOR') ||
+    blockName.includes('NUT_NHAN') ||
+    blockName.includes('CHUONG') ||
+    blockName.includes('BAO_KHOI') ||
+    blockName.includes('BAO_NHIET') ||
+    blockName.includes('MCP') ||
+    blockName.includes('EOL')
+  ) {
     return true
   }
   return false
 }
 
 function extractEquipment(ent: RawCadEntity): EquipmentSymbol | null {
-  const blockName = (ent.geometry?.name as string | undefined) ?? 'sprinkler_head'
-  const loc: Point2D = ent.bounds
-    ? [(ent.bounds.min.x + ent.bounds.max.x) / 2, (ent.bounds.min.y + ent.bounds.max.y) / 2]
-    : [0, 0]
+  const blockName =
+    (ent.geometry?.name as string | undefined) ??
+    (ent.geometry?.blockName as string | undefined) ??
+    'unknown'
+  const insertion = ent.geometry?.position as { x: number; y: number } | undefined
+  const loc: Point2D = insertion
+    ? [insertion.x, insertion.y]
+    : ent.bounds
+      ? [(ent.bounds.min.x + ent.bounds.max.x) / 2, (ent.bounds.min.y + ent.bounds.max.y) / 2]
+      : [0, 0]
+
+  const attrsRaw = ent.geometry?.attributes as Array<{ tag?: string; value?: string }> | undefined
+  const attributes = attrsRaw
+    ?.filter((a) => a.tag && a.value)
+    .map((a) => ({ tag: String(a.tag), value: String(a.value) }))
+
+  const id = identifyEquipment({
+    blockName,
+    layer: ent.layer,
+    attributes
+  })
+
+  const category =
+    id.deviceType != null
+      ? 'fire_alarm'
+      : /SPRINKLER|HEAD/i.test(blockName)
+        ? 'sprinkler'
+        : /HYDRANT|TRU_NUOC/i.test(blockName)
+          ? 'hydrant'
+          : /VALVE|VAN_/i.test(blockName)
+            ? 'valve'
+            : 'unknown'
+
   return {
     handle: ent.handle,
-    type: blockName,
+    type: id.deviceType ?? blockName,
     position: loc,
     layer: ent.layer,
-    rotationDeg: (ent.geometry?.rotation as number | undefined) ?? 0
+    rotationDeg: (ent.geometry?.rotation as number | undefined) ?? 0,
+    blockName,
+    category,
+    mountingType: id.mountingType,
+    confidence: id.confidence,
+    evidence: id.evidence.map((e) => ({
+      kind: e.kind,
+      detail: e.detail,
+      weight: e.weight
+    })),
+    ...(attributes && attributes.length > 0 && { properties: { attributes } })
   }
 }
 

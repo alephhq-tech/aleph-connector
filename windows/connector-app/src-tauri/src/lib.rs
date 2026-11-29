@@ -125,6 +125,14 @@ async fn ensure_bridge_running() -> Result<bridge::BridgeLaunchStatus, String> {
         .map_err(|e| format!("bridge start task join failed: {e}"))
 }
 
+/// Whether AutoCAD is open / Bridge is running — call before install, repair, or uninstall.
+#[tauri::command]
+async fn install_preflight() -> Result<bridge::InstallPreflight, String> {
+    tauri::async_runtime::spawn_blocking(bridge::install_preflight)
+        .await
+        .map_err(|e| format!("install preflight join failed: {e}"))
+}
+
 #[tauri::command]
 async fn stop_runtime() -> Result<runtime::RuntimeStatus, String> {
     tauri::async_runtime::spawn_blocking(runtime::stop)
@@ -273,6 +281,7 @@ pub fn run() {
             start_runtime,
             stop_runtime,
             ensure_bridge_running,
+            install_preflight,
             runtime_status,
             default_urls,
             hide_to_tray

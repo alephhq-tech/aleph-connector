@@ -55,6 +55,7 @@ async function main(): Promise<void> {
   assert.deepStrictEqual(names, [
     'block',
     'cad',
+    'cad_intelligence',
     'construct',
     'context',
     'drawing',

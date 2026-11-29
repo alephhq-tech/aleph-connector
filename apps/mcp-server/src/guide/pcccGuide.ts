@@ -144,7 +144,7 @@ export function loadPcccGuide(): PcccGuide {
   return {
     files,
     instructionsLine:
-      'For Vietnamese fire-protection (PCCC) design: read autocad://guide/pccc/pccc-design-orchestration/SKILL.md (guide topic `pccc` / `pccc-orchestration`) and call `pccc_fire_alarm_overlay` or `pccc_overlay` — strictly follow TCVN 7568-14:2025, TCVN 7336:2021, and cad-standards with zero text collisions and professional legends.',
+      'For Vietnamese fire-protection (PCCC) design: read autocad://guide/pccc/pccc-design-orchestration/SKILL.md (guide topic `pccc` / `pccc-orchestration`). Before drawing, call `cad_intelligence` → `analyze_reference` on the house-style DWG and `understand` on the target, then `pccc_fire_alarm_overlay` or `pccc_overlay` with `referenceProfileId` when available — strictly follow TCVN 7568-14:2025, TCVN 7336:2021, and cad-standards with zero text collisions and professional legends.',
     topics
   }
 }

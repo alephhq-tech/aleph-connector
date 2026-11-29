@@ -18,6 +18,7 @@ import { registerPcccOverlayTools } from './pcccOverlay.js'
 import { registerPcccFireAlarmTools } from './pcccFireAlarm.js'
 import { registerPcccSheetTools } from './pcccSheet.js'
 import { registerPcccBoqTools } from './pcccBoq.js'
+import { registerCadIntelligenceTools } from './cadIntelligence.js'
 import { createCadStateSource } from './drawing.js'
 import { createRegionCache } from './pcccRegion.js'
 import { buildSnapshot } from '../local/snapshotBuilder.js'
@@ -58,6 +59,7 @@ export function registerAllTools(
   // One region cache so inspect answers the next overlay preview without a second AutoCAD walk.
   const regionCache = createRegionCache()
   registerDrawingTools(server, bridge, pin, cadState, regionCache)
+  registerCadIntelligenceTools(server, bridge)
   registerLayerTools(server, bridge)
   registerEntityTools(server, bridge)
   registerOperationsTools(server, bridge)

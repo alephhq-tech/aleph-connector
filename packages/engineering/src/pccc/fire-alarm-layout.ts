@@ -1,13 +1,16 @@
 import type { Point2D } from '../schemas/semantic-model'
 import { areaOf, pointInPolygon, distancePointToSegment } from '../spatial/geometry'
 import { unitsPerMetreFor, unitsPerMmFor, unknownUnitsViolation } from './drawing-units'
+import { placeWallMountedPair } from './wall-mount'
 import type {
   FireAlarmDevice,
   FireAlarmDeviceType,
   FireAlarmLayoutInput,
   FireAlarmLayoutResult,
+  FireAlarmRoomInput,
   FireAlarmRoomUsage,
-  FireAlarmZone
+  FireAlarmZone,
+  FireAlarmZonePlanEntry
 } from './fire-alarm-types'
 
 /**
@@ -164,14 +167,19 @@ export function generateFireAlarmLayout(input: FireAlarmLayoutInput): FireAlarmL
   let heatCounter = 1
   let smokeCounter = 1
 
-  // 1. Process rooms and group into Zones
-  const zone1Rooms = input.rooms.filter((r) => r.usage === 'garage' || r.usage === 'parking')
-  const zone2Rooms = input.rooms.filter((r) => r.usage !== 'garage' && r.usage !== 'parking')
-
-  const zoneBuckets = [
-    { zoneId: 'ZONE_01', name: 'Zone 1: Gara do xe & Ram doc', rooms: zone1Rooms },
-    { zoneId: 'ZONE_02', name: 'Zone 2: Phong ky thuat & Khu phu tro', rooms: zone2Rooms }
-  ].filter((b) => b.rooms.length > 0)
+  // 1. Process rooms and group into Zones from design basis (explicit) or by sensor class.
+  // Never hardcode "basement garage vs auxiliary" — that only fits one building type.
+  const zoneBuckets = buildZoneBuckets(input.rooms, input.zoning)
+  if (zoneBuckets.length === 0) {
+    return {
+      status: 'INSUFFICIENT_DATA',
+      zones: [],
+      devices: [],
+      deviceCounts,
+      totalProtectedAreaM2: 0,
+      violations: ['No rooms resolved into any fire-alarm zone']
+    }
+  }
 
   for (const bucket of zoneBuckets) {
     let zoneAreaM2 = 0
@@ -474,9 +482,17 @@ export function generateFireAlarmLayout(input: FireAlarmLayoutInput): FireAlarmL
     )
   }
 
-  // 3. Add Manual Call Points (MCP) & Combination units beside stair doors
+  // 3. Add Manual Call Points (MCP) & Combination units beside stair doors —
+  // combination offset follows the wall axis, not a fixed world +X.
   if (input.stairDoors && input.stairDoors.length > 0) {
     let mcpCounter = 1
+    const wallSegmentsFromObstacles = (input.wallObstacles ?? []).flatMap((ring) => {
+      const segs: Array<{ a: Point2D; b: Point2D }> = []
+      for (let i = 0; i < ring.length; i++) {
+        segs.push({ a: ring[i]!, b: ring[(i + 1) % ring.length]! })
+      }
+      return segs
+    })
     for (const stair of input.stairDoors) {
       const pt = stair.doorPoint
       let onElevator = false
@@ -498,15 +514,25 @@ export function generateFireAlarmLayout(input: FireAlarmLayoutInput): FireAlarmL
       }
       if (onElevator) continue
 
+      const placed = placeWallMountedPair({
+        doorPoint: pt,
+        combinationOffset,
+        ...(stair.alongWall && { alongWall: stair.alongWall }),
+        wallSegments: wallSegmentsFromObstacles,
+        roomBoundaries: input.rooms.map((r) => r.boundary)
+      })
+      if (placed.warning) violations.push(placed.warning)
+
       const mcpId = `MCP_${mcpCounter < 10 ? '0' : ''}${mcpCounter}`
       const combId = `TH_${mcpCounter < 10 ? '0' : ''}${mcpCounter++}`
+      const zoneId = zones[0]?.zoneId ?? 'ZONE_01'
 
       devices.push({
         id: mcpId,
         type: 'MANUAL_CALL_POINT',
-        x: pt[0],
-        y: pt[1],
-        zoneId: zones[0]?.zoneId ?? 'ZONE_01',
+        x: placed.mcp[0],
+        y: placed.mcp[1],
+        zoneId,
         label: mcpId
       })
       deviceCounts.MANUAL_CALL_POINT++
@@ -514,9 +540,9 @@ export function generateFireAlarmLayout(input: FireAlarmLayoutInput): FireAlarmL
       devices.push({
         id: combId,
         type: 'COMBINATION_ALARM',
-        x: pt[0] + combinationOffset,
-        y: pt[1],
-        zoneId: zones[0]?.zoneId ?? 'ZONE_01',
+        x: placed.combination[0],
+        y: placed.combination[1],
+        zoneId,
         label: combId
       })
       deviceCounts.COMBINATION_ALARM++
@@ -531,4 +557,99 @@ export function generateFireAlarmLayout(input: FireAlarmLayoutInput): FireAlarmL
     totalProtectedAreaM2: Math.round(totalAreaM2 * 10) / 10,
     violations
   }
+}
+
+function buildZoneBuckets(
+  rooms: FireAlarmRoomInput[],
+  zoning: FireAlarmLayoutInput['zoning']
+): Array<{ zoneId: string; name: string; rooms: FireAlarmRoomInput[] }> {
+  const mode = zoning?.mode ?? 'by_sensor_class'
+
+  if (mode === 'explicit') {
+    const plan = zoning?.zones ?? []
+    if (plan.length === 0) {
+      // Explicit requested but empty — fall through to sensor class rather than invent basement names.
+      return buildSensorClassBuckets(rooms)
+    }
+    return materializeExplicitZones(rooms, plan)
+  }
+
+  return buildSensorClassBuckets(rooms)
+}
+
+function buildSensorClassBuckets(
+  rooms: FireAlarmRoomInput[]
+): Array<{ zoneId: string; name: string; rooms: FireAlarmRoomInput[] }> {
+  const heat: FireAlarmRoomInput[] = []
+  const smoke: FireAlarmRoomInput[] = []
+  for (const room of rooms) {
+    const criteria = classifyRoomSensor(room.usage)
+    if (criteria.deviceType === 'HEAT_DETECTOR') heat.push(room)
+    else smoke.push(room)
+  }
+  const buckets: Array<{ zoneId: string; name: string; rooms: FireAlarmRoomInput[] }> = []
+  if (heat.length > 0) {
+    const usages = [...new Set(heat.map((r) => r.usage))].join(', ')
+    buckets.push({
+      zoneId: 'ZONE_HEAT',
+      name: `Heat detection (${usages})`,
+      rooms: heat
+    })
+  }
+  if (smoke.length > 0) {
+    const usages = [...new Set(smoke.map((r) => r.usage))].join(', ')
+    buckets.push({
+      zoneId: 'ZONE_SMOKE',
+      name: `Smoke detection (${usages})`,
+      rooms: smoke
+    })
+  }
+  return buckets
+}
+
+function materializeExplicitZones(
+  rooms: FireAlarmRoomInput[],
+  plan: FireAlarmZonePlanEntry[]
+): Array<{ zoneId: string; name: string; rooms: FireAlarmRoomInput[] }> {
+  const byId = new Map(rooms.map((r) => [r.id, r]))
+  const claimed = new Set<string>()
+  const buckets: Array<{ zoneId: string; name: string; rooms: FireAlarmRoomInput[] }> = []
+
+  for (const entry of plan) {
+    const selected: FireAlarmRoomInput[] = []
+    if (entry.roomIds && entry.roomIds.length > 0) {
+      for (const id of entry.roomIds) {
+        const room = byId.get(id)
+        if (room && !claimed.has(room.id)) {
+          selected.push(room)
+          claimed.add(room.id)
+        }
+      }
+    } else if (entry.usages && entry.usages.length > 0) {
+      const usageSet = new Set(entry.usages)
+      for (const room of rooms) {
+        if (usageSet.has(room.usage) && !claimed.has(room.id)) {
+          selected.push(room)
+          claimed.add(room.id)
+        }
+      }
+    }
+    if (selected.length > 0) {
+      buckets.push({ zoneId: entry.zoneId, name: entry.name, rooms: selected })
+    }
+  }
+
+  // Rooms not claimed by the explicit plan still need coverage — attach via sensor class.
+  const leftover = rooms.filter((r) => !claimed.has(r.id))
+  if (leftover.length > 0) {
+    for (const bucket of buildSensorClassBuckets(leftover)) {
+      buckets.push({
+        zoneId: `${bucket.zoneId}_EXTRA`,
+        name: `${bucket.name} (unassigned by design basis)`,
+        rooms: bucket.rooms
+      })
+    }
+  }
+
+  return buckets
 }

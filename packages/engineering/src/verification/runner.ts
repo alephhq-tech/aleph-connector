@@ -1,16 +1,21 @@
 import {
   VerificationReportSchema,
   type VerificationReport,
-  type VerificationFinding,
-  type VerificationStatus
+  type VerificationFinding
 } from '../schemas/verification-result'
 import type { Point2D, SemanticModel } from '../schemas/semantic-model'
 import type { StandardsRule } from '../schemas/standards-rule'
 import type { HydraulicResult } from '../schemas/hydraulic-system'
+import type { ReferenceDesignProfile } from '../schemas/reference-design-profile'
 import { CANONICAL_PCCC_RULES, checkEngineeringStandard } from '../capabilities/standards'
 import { verifyPipeConnectivity } from '../pccc/connectivity'
 import type { SprinklerLayoutResult } from '../pccc/sprinkler-layout'
 import type { PipeRouteResult } from '../pccc/pipe-router'
+import type {
+  FireAlarmLayoutResult,
+  FireAlarmRouteResult,
+  FireAlarmDevice
+} from '../pccc/fire-alarm-types'
 import { pointInRing } from '../spatial/geometry'
 
 export interface EngineeringVerificationContext {
@@ -38,6 +43,16 @@ export interface EngineeringVerificationContext {
    * Optional exclusion boundaries (closed rings in drawing mm) for pipe clearance checking.
    */
   excludedBoundaries?: Point2D[][]
+  /** Fire-alarm layout plan for engineering (not merely execution) verification. */
+  fireAlarmLayout?: FireAlarmLayoutResult
+  fireAlarmRoutes?: FireAlarmRouteResult[]
+  /** Optional reference profile used when checking symbol/presentation transfer. */
+  referenceProfile?: ReferenceDesignProfile
+  /**
+   * Minimum centre-to-centre clearance between device labels (drawing units). Default 200.
+   * Used by CHK_FA_LABEL_COLLISION.
+   */
+  labelClearance?: number
 }
 
 /**
@@ -132,6 +147,14 @@ export function verifyEngineeringDesign(
             : headsInExcluded.map((h) => h.id)
       })
     }
+  } else if (context.fireAlarmLayout) {
+    findings.push({
+      checkId: 'CHK_SPRINKLER_SPACING',
+      name: 'Sprinkler Head Spacing & Clearance',
+      status: 'NOT_APPLICABLE',
+      evidence: 'Fire-alarm verification context — sprinkler spacing not in scope.',
+      affectedObjectIds: []
+    })
   } else {
     findings.push({
       checkId: 'CHK_SPRINKLER_SPACING',
@@ -289,6 +312,14 @@ export function verifyEngineeringDesign(
         affectedObjectIds: [hydro.mostRemoteNodeId]
       })
     }
+  } else if (context.fireAlarmLayout) {
+    findings.push({
+      checkId: 'CHK_HYDRAULIC_PRESSURE',
+      name: 'Hydraulic Source Pressure Adequacy',
+      status: 'NOT_APPLICABLE',
+      evidence: 'Fire-alarm verification context — hydraulic pressure not in scope.',
+      affectedObjectIds: []
+    })
   } else {
     // aleph-platform#279 Part A regression: this branch used to be `else if
     // (!context.availableWaterPressureBar)`, so a caller supplying a bare pressure number with NO
@@ -309,6 +340,10 @@ export function verifyEngineeringDesign(
       affectedObjectIds: []
     })
   }
+
+  // --- Fire-alarm engineering verification (design correctness, not CAD execution fidelity) ---
+  appendFireAlarmFindings(findings, context)
+
   // Calculate summary counts
   let passCount = 0
   let failCount = 0
@@ -338,4 +373,177 @@ export function verifyEngineeringDesign(
     },
     generatedAt: Date.now()
   })
+}
+
+function appendFireAlarmFindings(
+  findings: VerificationFinding[],
+  context: EngineeringVerificationContext
+): void {
+  const layout = context.fireAlarmLayout
+  if (!layout) return
+
+  // Planner-reported violations (zone area, shaft clearance, missing panel, …).
+  if (layout.status === 'FAIL' || layout.violations.length > 0) {
+    findings.push({
+      checkId: 'CHK_FA_LAYOUT_VIOLATIONS',
+      name: 'Fire Alarm Layout Engineering Gates',
+      status: 'FAIL',
+      standardRef: 'TCVN 7568-14:2025',
+      evidence: layout.violations.join('; ') || `layout status ${layout.status}`,
+      affectedObjectIds: layout.devices.map((d) => d.id)
+    })
+  } else if (layout.status === 'INSUFFICIENT_DATA') {
+    findings.push({
+      checkId: 'CHK_FA_LAYOUT_VIOLATIONS',
+      name: 'Fire Alarm Layout Engineering Gates',
+      status: 'INSUFFICIENT_DATA',
+      standardRef: 'TCVN 7568-14:2025',
+      evidence: layout.violations.join('; ') || 'Layout reported insufficient data.',
+      affectedObjectIds: []
+    })
+  } else {
+    findings.push({
+      checkId: 'CHK_FA_LAYOUT_VIOLATIONS',
+      name: 'Fire Alarm Layout Engineering Gates',
+      status: 'PASS',
+      standardRef: 'TCVN 7568-14:2025',
+      evidence: `Layout PASS with ${layout.devices.length} devices across ${layout.zones.length} zone(s).`,
+      affectedObjectIds: layout.zones.map((z) => z.zoneId)
+    })
+  }
+
+  // Detectors must not sit inside excluded / unprotected semantic regions.
+  if (context.semanticModel && context.semanticModel.excludedRegions.length > 0) {
+    const detectors = layout.devices.filter(
+      (d) => d.type === 'SMOKE_DETECTOR' || d.type === 'HEAT_DETECTOR'
+    )
+    const inExcluded = detectors.filter((d) =>
+      context.semanticModel!.excludedRegions.some((r) => pointInRing([d.x, d.y], r.boundary))
+    )
+    findings.push({
+      checkId: 'CHK_FA_EXCLUDED_ZONES',
+      name: 'Fire Alarm Exclusion Zone Clearance',
+      status: inExcluded.length === 0 ? 'PASS' : 'FAIL',
+      standardRef: 'TCVN 7568-14:2025',
+      evidence:
+        inExcluded.length === 0
+          ? `No detectors inside ${context.semanticModel.excludedRegions.length} excluded region(s).`
+          : `Detectors inside excluded regions: ${inExcluded.map((d) => d.id).join(', ')}`,
+      affectedObjectIds:
+        inExcluded.length === 0
+          ? context.semanticModel.excludedRegions.map((r) => r.id)
+          : inExcluded.map((d) => d.id)
+    })
+  }
+
+  // Wall devices (MCP / combination / JB) — require a placement anchor check when openings exist.
+  const wallDevices = layout.devices.filter(
+    (d) =>
+      d.type === 'MANUAL_CALL_POINT' ||
+      d.type === 'COMBINATION_ALARM' ||
+      d.type === 'JUNCTION_BOX'
+  )
+  if (wallDevices.length > 0 && context.semanticModel) {
+    const openings = context.semanticModel.openings
+    if (openings.length === 0) {
+      findings.push({
+        checkId: 'CHK_FA_WALL_MOUNT',
+        name: 'Fire Alarm Wall-Mount Placement',
+        status: 'INSUFFICIENT_DATA',
+        standardRef: 'TCVN 7568-14:2025',
+        clauseRef: '5.10 / MCP at egress',
+        evidence:
+          'Wall-mounted FA devices present but semantic model has no openings to validate egress adjacency.',
+        affectedObjectIds: wallDevices.map((d) => d.id)
+      })
+    } else {
+      const mcpOrComb = wallDevices.filter(
+        (d) => d.type === 'MANUAL_CALL_POINT' || d.type === 'COMBINATION_ALARM'
+      )
+      const orphan = mcpOrComb.filter((d) => {
+        const nearest = Math.min(
+          ...openings.map((op) => Math.hypot(d.x - op.location[0], d.y - op.location[1]))
+        )
+        return nearest > 3000
+      })
+      findings.push({
+        checkId: 'CHK_FA_WALL_MOUNT',
+        name: 'Fire Alarm Wall-Mount Placement',
+        status: orphan.length === 0 ? 'PASS' : 'FAIL',
+        standardRef: 'TCVN 7568-14:2025',
+        clauseRef: '5.10 / MCP at egress',
+        evidence:
+          orphan.length === 0
+            ? `All ${mcpOrComb.length} MCP/combination unit(s) lie within 3 m of an opening.`
+            : `MCP/combination units farther than 3 m from any opening: ${orphan.map((d) => d.id).join(', ')}`,
+        affectedObjectIds: orphan.length === 0 ? mcpOrComb.map((d) => d.id) : orphan.map((d) => d.id)
+      })
+    }
+  }
+
+  // Label / symbol collision: devices closer than clearance with identical or overlapping labels.
+  const clearance = context.labelClearance ?? 200
+  const collisions = findLabelCollisions(layout.devices, clearance)
+  findings.push({
+    checkId: 'CHK_FA_LABEL_COLLISION',
+    name: 'Fire Alarm Label / Symbol Clearance',
+    status: collisions.length === 0 ? 'PASS' : 'FAIL',
+    evidence:
+      collisions.length === 0
+        ? `No device pairs closer than ${clearance} drawing units.`
+        : `Overlapping device pairs: ${collisions.join('; ')}`,
+    affectedObjectIds: collisions.length === 0 ? [] : collisions.flatMap((c) => c.split('↔'))
+  })
+
+  // Daisy-chain routes: no empty zones, EOL present when routes supplied.
+  if (context.fireAlarmRoutes && context.fireAlarmRoutes.length > 0) {
+    const bad = context.fireAlarmRoutes.filter((r) => r.status === 'FAIL' || r.violations.length > 0)
+    findings.push({
+      checkId: 'CHK_FA_CIRCUIT',
+      name: 'Fire Alarm Circuit Continuity',
+      status: bad.length === 0 ? 'PASS' : 'FAIL',
+      standardRef: 'TCVN 7568-14:2025',
+      evidence:
+        bad.length === 0
+          ? `${context.fireAlarmRoutes.length} circuit(s) routed without violations.`
+          : bad.map((r) => `${r.zoneId}: ${r.violations.join(', ') || r.status}`).join('; '),
+      affectedObjectIds: bad.map((r) => r.zoneId)
+    })
+  }
+
+  // Symbol transfer: profile mappings should cover devices that declare a blockName.
+  if (context.referenceProfile) {
+    const profileBlocks = new Map(
+      context.referenceProfile.symbolMappings.map((m) => [m.deviceType, m.blockName])
+    )
+    const mismatched = layout.devices.filter((d) => {
+      const expected = profileBlocks.get(d.type)
+      return expected && d.blockName && d.blockName !== expected
+    })
+    findings.push({
+      checkId: 'CHK_FA_SYMBOL_PROFILE',
+      name: 'Fire Alarm Symbol Profile Consistency',
+      status: mismatched.length === 0 ? 'PASS' : 'FAIL',
+      evidence:
+        mismatched.length === 0
+          ? `Devices match reference profile "${context.referenceProfile.id}" symbol mappings.`
+          : `Devices using blocks outside the reference profile: ${mismatched
+              .map((d) => `${d.id}(${d.blockName})`)
+              .join(', ')}`,
+      affectedObjectIds: mismatched.map((d) => d.id)
+    })
+  }
+}
+
+function findLabelCollisions(devices: FireAlarmDevice[], clearance: number): string[] {
+  const hits: string[] = []
+  for (let i = 0; i < devices.length; i++) {
+    for (let j = i + 1; j < devices.length; j++) {
+      const a = devices[i]!
+      const b = devices[j]!
+      const d = Math.hypot(a.x - b.x, a.y - b.y)
+      if (d < clearance) hits.push(`${a.id}↔${b.id}`)
+    }
+  }
+  return hits
 }

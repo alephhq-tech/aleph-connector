@@ -107,6 +107,17 @@ pub fn install_autocad(
         ));
     }
 
+    // Fail closed before PowerShell: AutoCAD locks CadAI.AutoCAD.dll; installing while it is
+    // open leaves Connector ahead of Bridge/plugin (version skew) and confuses repair.
+    let preflight = crate::bridge::install_preflight();
+    if !preflight.can_proceed {
+        return Ok((false, preflight.message));
+    }
+    let stop = crate::bridge::stop_bridge_for_update();
+    if stop.status == "failed" {
+        return Ok((false, stop.detail));
+    }
+
     let mut args: Vec<String> = vec![
         "-NoProfile".into(),
         "-ExecutionPolicy".into(),

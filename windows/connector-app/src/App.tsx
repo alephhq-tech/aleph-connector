@@ -44,8 +44,15 @@ interface IntegrationStatus {
 }
 
 interface BridgeLaunchStatus {
-  status: "not-installed" | "already-running" | "started" | "failed";
+  status: "not-installed" | "already-running" | "started" | "failed" | "stopped";
   detail: string;
+}
+
+interface InstallPreflight {
+  autocadRunning: boolean;
+  bridgeRunning: boolean;
+  canProceed: boolean;
+  message: string;
 }
 
 interface UpdateCheck {
@@ -180,13 +187,15 @@ export default function App() {
   }, [showNotice]);
 
   // On every launch: keep the Bridge alive. If the integration is missing, install it
-  // automatically — opening Aleph Connector is enough to have the bridge + plugin installed
-  // and running (the user asked for exactly this on first run).
+  // automatically — but never while AutoCAD is open (that leaves Connector ahead of Bridge/plugin).
   async function runPostLaunchEnsure(deviceWssUrl: string) {
     try {
       const st = await refreshIntegration();
       if (!st) return;
-      if (st.installed) {
+      const versionSkew =
+        st.installed &&
+        (st.bridgeVersion !== st.connectorVersion || st.pluginVersion !== st.connectorVersion);
+      if (st.installed && !versionSkew) {
         const r = await invoke<BridgeLaunchStatus>("ensure_bridge_running");
         if (r.status === "started" || r.status === "already-running") {
           appendLog(`Bridge: ${r.detail}`);
@@ -196,8 +205,31 @@ export default function App() {
         }
         return;
       }
-      // First launch: runtime is up (credential written) — install the bridge + plugin.
-      await onInstallAutocad(deviceWssUrl);
+      const preflight = await invoke<InstallPreflight>("install_preflight");
+      if (!preflight.canProceed) {
+        appendLog(preflight.message);
+        setStatus(
+          versionSkew
+            ? "Phiên bản Bridge/plugin lệch Connector — đóng AutoCAD rồi chọn Sửa chữa / cài lại."
+            : "Đóng AutoCAD rồi chọn Cài Bridge + plugin."
+        );
+        showNotice(
+          "info",
+          "Cần đóng AutoCAD",
+          versionSkew
+            ? "Connector đã mới hơn Bridge/plugin. Đóng mọi cửa sổ AutoCAD, rồi bấm Sửa chữa / cài lại."
+            : preflight.message
+        );
+        return;
+      }
+      if (st.installed && versionSkew) {
+        // AutoCAD closed and versions diverge — repair automatically once so skew does not linger.
+        await onInstallAutocad(deviceWssUrl);
+        return;
+      }
+      if (!st.installed) {
+        await onInstallAutocad(deviceWssUrl);
+      }
     } catch (e) {
       const msg = String(e);
       setError(msg);
@@ -205,8 +237,27 @@ export default function App() {
   }
 
   async function onInstallAutocad(deviceWssUrlOverride?: string) {
+    try {
+      const preflight = await invoke<InstallPreflight>("install_preflight");
+      if (!preflight.canProceed) {
+        showNotice("err", "Đóng AutoCAD trước", preflight.message);
+        setStatus(preflight.message);
+        appendLog(preflight.message);
+        return;
+      }
+      if (preflight.bridgeRunning) {
+        const okStop = window.confirm(
+          "Bridge đang chạy và sẽ được tắt tạm thời để ghi đè bản mới, rồi khởi động lại sau khi cài xong. Tiếp tục?"
+        );
+        if (!okStop) return;
+      }
+    } catch (e) {
+      showNotice("err", "Không kiểm tra được trạng thái", String(e));
+      return;
+    }
+
     beginBusy("install");
-    showNotice("info", "Đang cài Bridge + plugin…", "Trỏ Bridge đến runtime cục bộ.");
+    showNotice("info", "Đang cài Bridge + plugin…", "Tắt Bridge (nếu cần), rồi chạy install.ps1.");
     try {
       const deviceWssUrl = deviceWssUrlOverride ?? runtime?.deviceWssUrl ?? "ws://127.0.0.1:8080/device";
       // The runtime owns identity.json; install.ps1 reads the credential from disk.
@@ -220,11 +271,17 @@ export default function App() {
       await refreshIntegration();
       await refreshUpdates();
       if (ok) {
+        const bridge = await invoke<BridgeLaunchStatus>("ensure_bridge_running");
+        appendLog(`Bridge: ${bridge.detail}`);
         setStatus("Tích hợp AutoCAD đã cài.");
         showNotice("ok", "Cài đặt hoàn tất", "Bridge và plugin CadAI đã sẵn sàng.");
       } else {
+        const autocadHint =
+          /AutoCAD|acad/i.test(out)
+            ? "Đóng mọi cửa sổ AutoCAD rồi bấm Sửa chữa / cài lại."
+            : out.slice(0, 240) || "Mở Nhật ký để xem toàn bộ đầu ra PowerShell.";
         setStatus("Cài đặt AutoCAD thất bại — xem Nhật ký.");
-        showNotice("err", "Cài đặt thất bại", out.slice(0, 240) || "Mở Nhật ký để xem toàn bộ đầu ra PowerShell.");
+        showNotice("err", "Cài đặt thất bại", autocadHint);
         setNav("logs");
       }
     } catch (e) {
@@ -237,9 +294,21 @@ export default function App() {
   }
 
   async function onUninstallAutocad() {
-    if (!window.confirm("Gỡ Bridge và plugin CadAI khỏi máy này?")) return;
+    try {
+      const preflight = await invoke<InstallPreflight>("install_preflight");
+      if (!preflight.canProceed) {
+        showNotice("err", "Đóng AutoCAD trước", preflight.message);
+        setStatus(preflight.message);
+        appendLog(preflight.message);
+        return;
+      }
+    } catch (e) {
+      showNotice("err", "Không kiểm tra được trạng thái", String(e));
+      return;
+    }
+    if (!window.confirm("Gỡ Bridge và plugin CadAI khỏi máy này? Bridge sẽ được tắt trước khi gỡ.")) return;
     beginBusy("uninstall");
-    showNotice("info", "Đang gỡ…");
+    showNotice("info", "Đang gỡ…", "Tắt Bridge, rồi xóa plugin.");
     try {
       const [ok, out] = await invoke<[boolean, string]>("uninstall_autocad");
       appendLog(out || "(không có đầu ra)");
@@ -250,7 +319,7 @@ export default function App() {
         showNotice("ok", "Đã gỡ cài đặt", "Bridge và plugin đã được gỡ khỏi máy này.");
       } else {
         setStatus("Gỡ cài đặt thất bại — xem Nhật ký.");
-        showNotice("err", "Gỡ cài đặt thất bại", "Mở Nhật ký để xem chi tiết.");
+        showNotice("err", "Gỡ cài đặt thất bại", out.slice(0, 240) || "Mở Nhật ký để xem chi tiết.");
         setNav("logs");
       }
     } catch (e) {
@@ -489,7 +558,11 @@ export default function App() {
 
             {integration?.installed &&
             (integration.bridgeVersion !== integration.connectorVersion || integration.pluginVersion !== integration.connectorVersion) ? (
-              <p className="status-msg">Phiên bản Bridge hoặc plugin khác với Connector. Đóng AutoCAD rồi chọn Sửa chữa / cài lại để áp dụng tích hợp kèm theo.</p>
+              <p className="status-msg">
+                Phiên bản Bridge ({integration.bridgeVersion ?? "?"}) hoặc plugin ({integration.pluginVersion ?? "?"}) khác
+                Connector ({integration.connectorVersion}). Đóng mọi cửa sổ AutoCAD, rồi chọn Sửa chữa / cài lại —
+                Bridge sẽ được tắt tạm thời để ghi đè bản khớp Connector.
+              </p>
             ) : null}
             {!runtime?.healthy ? <p className="status-msg">Khởi động runtime cục bộ trước khi cài đặt hoặc sửa chữa tích hợp AutoCAD.</p> : null}
             <div className="actions">

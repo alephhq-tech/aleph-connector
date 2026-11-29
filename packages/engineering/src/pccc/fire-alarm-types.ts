@@ -52,6 +52,31 @@ export interface FireAlarmRoomInput {
   boundary: Point2D[]
   heightMm?: number
   excludedBoundaries?: Point2D[][]
+  /**
+   * How `usage` was established. `cad_evidence` / `reconciled` means CAD labels backed (or
+   * overrode) the caller; `caller` alone is weak and may surface USAGE_WEAK_EVIDENCE.
+   */
+  usageSource?: 'caller' | 'cad_evidence' | 'reconciled'
+}
+
+/** One detection zone from the project design basis — not a hardcoded basement split. */
+export interface FireAlarmZonePlanEntry {
+  zoneId: string
+  name: string
+  /** Include these room ids. Takes precedence over `usages` when both are set. */
+  roomIds?: string[]
+  /** Include every room whose usage is in this list. */
+  usages?: FireAlarmRoomUsage[]
+}
+
+/**
+ * How rooms are bucketed into fire detection zones (TCVN 7568-14:2025 5.7.x).
+ * Default `by_sensor_class` groups heat vs smoke without assuming a garage basement.
+ */
+export interface FireAlarmZoningInput {
+  mode?: 'by_sensor_class' | 'explicit'
+  /** Required when mode is `explicit` — typically from DesignBasis.knownInputs.zonePlan. */
+  zones?: FireAlarmZonePlanEntry[]
 }
 
 export interface FireAlarmLayoutInput {
@@ -68,6 +93,11 @@ export interface FireAlarmLayoutInput {
   stairDoors?: Array<{
     doorPoint: Point2D
     stairName?: string
+    /**
+     * Direction along the wall for MCP → combination offset (drawing units). When omitted,
+     * inferred from nearest wall/room edge; last resort is world +X with a warning.
+     */
+    alongWall?: Point2D
   }>
   wallObstacles?: Point2D[][]
   elevatorShafts?: Point2D[][]
@@ -82,6 +112,8 @@ export interface FireAlarmLayoutInput {
    * The placement inset is the larger of the clause clearance and this radius.
    */
   symbolScale?: number
+  /** Zone assignment from design basis; default groups by heat vs smoke sensor class. */
+  zoning?: FireAlarmZoningInput
 }
 
 export interface FireAlarmLayoutResult {
