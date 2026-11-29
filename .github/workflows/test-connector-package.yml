@@ -95,7 +95,7 @@ jobs:
           python -m unittest discover -s apps/mcp-server/stdio-native/tests -v
           if ($LASTEXITCODE -ne 0) { throw 'Native stdio proxy tests failed.' }
 
-      - name: Build local-first NSIS and MSI installers
+      - name: Build local-first NSIS installer
         working-directory: windows/connector-app
         run: |
           bun run tauri:build
@@ -104,13 +104,11 @@ jobs:
       - name: Validate packaged Bridge and AutoCAD plugin
         run: ./scripts/Test-PackagedBundle.ps1 -PackageDir ./connector-app/src-tauri/binaries/client -AllowMissingConnector
 
-      - name: Upload unsigned preview installers
+      - name: Upload unsigned preview installer
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-connector-installers
-          path: |
-            windows/connector-app/src-tauri/target/release/bundle/nsis/*.exe
-            windows/connector-app/src-tauri/target/release/bundle/msi/*.msi
+          path: windows/connector-app/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
       - name: Test Bridge packaging contracts

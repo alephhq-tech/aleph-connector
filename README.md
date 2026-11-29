@@ -26,7 +26,7 @@ Aleph Connector connects your AutoCAD workspace with modern AI assistants. Promp
 
 ### 1. Install Aleph Connector
 Download and run the latest installer from [Releases](https://github.com/alephhq-tech/aleph-connector/releases/latest):
-* **`AlephConnector-v0.3.0-setup.exe`** (Recommended) or **`AlephConnector-v0.3.0.msi`**
+* **`AlephConnector-v0.3.0-setup.exe`**
 
 ### 2. Open AutoCAD
 Launch Autodesk AutoCAD (versions 2021 through 2027+ are automatically detected). Aleph Connector installs the companion plugin and connects to your active drawing.

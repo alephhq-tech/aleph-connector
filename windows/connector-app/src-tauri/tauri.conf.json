@@ -34,7 +34,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "copyright": "Copyright © Aleph HQ",
     "publisher": "Aleph HQ",
     "windows": {
@@ -46,10 +46,6 @@
         "sidebarImage": "icons/installer-sidebar.bmp",
         "uninstallerIcon": "icons/icon.ico",
         "uninstallerHeaderImage": "icons/installer-header.bmp"
-      },
-      "wix": {
-        "bannerPath": "icons/installer-wix-banner.bmp",
-        "dialogImagePath": "icons/installer-wix-dialog.bmp"
       }
     },
     "resources": ["binaries/aleph-mcp.exe", "binaries/aleph-mcp-stdio.exe", "binaries/skills/**/*", "binaries/client/**/*", "binaries/agent-pack/**/*"],

@@ -49,7 +49,7 @@ in a fresh dev checkout), supervises it, and kills it on exit.
 ### 1. Install / first-run
 
 ```text
-1. User downloads AlephConnector.exe (NSIS) or .msi and runs it
+1. User downloads AlephConnector-vX.Y.Z-setup.exe (NSIS) and runs it
 2. Desktop app detects the installed AutoCAD version (AutoCAD 2021 → 2027+)
 3. Desktop app runs install.ps1 → installs the bridge task + the AutoCAD bundle (plugin)
 4. Bridge service starts (Task Scheduler), registers TRUSTEDPATHS, loads the plugin
