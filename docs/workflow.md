@@ -21,7 +21,7 @@ Nothing leaves the machine by default.
 
 ```mermaid
 flowchart LR
-  A[User-owned AI agent] -->|MCP HTTP or stdio| M[Local MCP Runtime<br/>Bun + TypeScript · 127.0.0.1:8080]
+  A[User-owned AI agent] -->|MCP HTTP or stdio| M[Local MCP Runtime<br/>Bun + TypeScript (127.0.0.1:8080)]
   M --> C[CAD Tool Engine<br/>tools, policy, idempotency]
   C --> S[CAD Context<br/>SQLite revision-bound state]
   C --> G[Device Gateway WSS]

@@ -8,7 +8,7 @@
 
 Aleph Connector connects your AutoCAD workspace with modern AI assistants. Prompt Claude, Cursor, or your favorite agent to inspect drawing geometry, draft floor plans, automate repetitive layouts, and check engineering standards — all in real time directly inside your active AutoCAD session.
 
-[Download for Windows](https://github.com/alephhq-tech/aleph-connector/releases/latest) · [Quick Start](#quick-start) · [Documentation](docs/)
+[Download for Windows](https://github.com/alephhq-tech/aleph-connector/releases/latest) | [Quick Start](#quick-start) | [Documentation](docs/)
 
 ---
 
